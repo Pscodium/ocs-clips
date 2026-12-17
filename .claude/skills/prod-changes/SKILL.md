@@ -34,6 +34,6 @@ Sem nada disso, não criar a seção.
 
 | Versão | Estado | Observação |
 |---|---|---|
-| — | — | Nenhuma publicada ainda |
+| 0.1.0 | Estável | Primeira versão |
 
 Estados: **Estável**, **Depreciada** (funciona, com corte previsto), **Sem atualização automática** (precisa reinstalar). Atualizar a cada release, no mesmo commit. Corte de suporte: skill `semver`.

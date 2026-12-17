@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OCS Clips",
   "mainBinaryName": "ocs-clips",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "identifier": "dev.ocs.clips",
   "build": {
     "beforeDevCommand": "pnpm dev",
