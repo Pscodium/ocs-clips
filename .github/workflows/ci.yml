@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash # para no primeiro comando que falhar; o pwsh só olha o último
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+
+      - run: pnpm check
+      # Antes do cargo: o app embute o `dist/` ao compilar.
+      - run: pnpm build
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      # O runner não tem driver NVIDIA: se o C++ exigir alguma DLL dele para abrir, quebra aqui.
+      - run: cargo run -p clips-sim -- name

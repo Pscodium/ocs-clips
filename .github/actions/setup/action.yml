@@ -1,0 +1,27 @@
+name: Preparar ambiente
+description: Node, Rust, dependências e fontes nativos. O checkout vem antes.
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+    - uses: actions/setup-node@v7
+      with:
+        node-version: lts/*
+        cache: pnpm
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy, rustfmt
+    - uses: Swatinem/rust-cache@v2
+
+    # O script confere o SHA-256 ao baixar; o cache só evita depender dos servidores a cada execução.
+    - uses: actions/cache@v5
+      with:
+        path: |
+          native/vendor/rnnoise
+          native/vendor/opus
+        key: vendor-${{ hashFiles('scripts/fetch-vendor.sh') }}
+    - run: sh scripts/fetch-vendor.sh
+      shell: bash
+    - run: pnpm install --frozen-lockfile
+      shell: bash
