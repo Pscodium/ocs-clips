@@ -1,6 +1,6 @@
 # Arquitetura
 
-Estado: existe tudo, menos a leitura de MP4, o `trim`, o updater, a biblioteca e o editor. Ao implementar, corrigir aqui o que divergir.
+Estado: existe tudo, menos a leitura de MP4, o `trim`, a biblioteca e o editor. Ao implementar, corrigir aqui o que divergir.
 
 ## Fluxo
 
@@ -51,6 +51,7 @@ Cópia dos núcleos do ocs-screen, sem N-API, transporte, tiers ou Microsoft Sto
 | `core/control` | Thread `controle`: dona do gravador e única que muda configurações, atalho e autostart |
 | `core/settings` | `settings.json`: leitura tolerante, validação campo a campo, escrita atômica |
 | `core/tray`, `core/windows`, `core/hotkeys` | Bandeja, janela sob demanda, atalho global |
+| `core/updater` | Checagem ~30 s depois de abrir e pela bandeja, em thread de vida curta |
 | `core/sound`, `core/log` | Som de clipe salvo, log em arquivo com rotação |
 | `commands` | Casca fina para a janela |
 | `platform` | Win32 pontual: trim de memória, som, tema |

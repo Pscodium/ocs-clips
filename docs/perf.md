@@ -61,6 +61,7 @@ Comparação só vale com a mesma máquina, fonte e duração.
 | 2026-12-17 | etapa 2 | Segundo plano, recém-aberto com `--background` | 10,2 | 2,4 | 0 | 1 |
 | 2026-12-17 | etapa 2 | Segundo plano, janela aberta e fechada | 2,2 | 5,2 | 0 | 1 |
 | 2026-12-17 | etapa 2 | Segundo plano, depois de gravar e parar | 3,8–4,5 | 14,7–15,8 | 0 | 1 |
+| 2026-12-17 | etapa 3 | Segundo plano, depois de procurar atualização | 2,2 | 4 | 0 | 1 |
 | 2026-12-17 | etapa 2 | Gravando 1080p60 Alta, sem janela, tela quase parada | 12,6 | 189,6 | 0,21 | 1 |
 | 2026-12-17 | etapa 2 | Com a janela aberta, sem gravar | 330,6 | 164,5 | 0,13 | 7 |
 
@@ -79,6 +80,11 @@ RTX 3060, 12 núcleos lógicos. Janelas de medição de 8 s (3 s com a janela ab
 - Working set em segundo plano é depois do trim; o private é o número que não depende dele.
 - 435 ms foi a primeira abertura, com o WebView2 frio. As outras ficaram abaixo de 350 ms.
 - O som de clipe salvo não aparece no clipe seguinte (procurado pela frequência dele na gravação).
+
+### Etapa 3, atualização (2026-12-17)
+
+- Instalador com o updater: 6,5 MB (antes, 6,3).
+- De aceitar o aviso até o app novo aberto: 2,3 s, com o arquivo vindo da própria máquina.
 
 ### Etapa 1, gravador completo (2026-12-17)
 
