@@ -18,7 +18,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGMTdCNEFGN0MyODMxRkMKUldUOE1TaDhyN1FYM3d3M1l5UDZncGRibXlCK3I5ckhXRnBrRFpnYlk3YTZrZk1iK1FzSDBMbXYK",
       "endpoints": ["https://github.com/Pscodium/ocs-clips/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }

@@ -2,7 +2,7 @@
 
 Checklist executável na skill `release`. Aqui ficam pipeline e configuração.
 
-**Estado:** workflows e updater existem e passaram nas simulações locais abaixo. Falta gerar a chave: enquanto `plugins.updater.pubkey` estiver vazia, `release.yml` recusa a tag.
+**Estado:** workflows e updater existem e passaram nas simulações locais abaixo. CI verde no GitHub e chave pública no projeto. Falta a primeira release (v0.1.0) e a atualização para a v0.1.1.
 
 ## Convenções
 - Título: **OCS Clips vX.Y.Z**. Tag anotada `vX.Y.Z`.

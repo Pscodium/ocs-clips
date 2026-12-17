@@ -9,7 +9,7 @@ App de desktop para Windows que **salva os últimos segundos da tela** num MP4 l
 
 Família `ocs-`. Origem do código: `E:\dev\ocs-screen` (captura e clipes) e `E:\dev\ocs-tools` (casca Tauri, updater, release). Os dois são **somente leitura** daqui: copiar para cá, nunca editar lá.
 
-**Estado atual:** etapa 0 concluída (~0,3% de quadros pulados, `docs/perf.md`); etapa 1 concluída (gravador completo, `clips-sim clip`); etapa 2 concluída (app na bandeja, 4 MB em segundo plano depois de gravar). Etapa 3 **em andamento**: workflows e updater prontos e testados localmente; faltam a chave do updater (dono do repositório), o CI verde no GitHub e a v0.1.0 → v0.1.1 de verdade (`docs/release.md`). Compilar do zero: `sh scripts/fetch-vendor.sh`, `pnpm install` e `pnpm tauri build --no-bundle` (gera também o `dist/`, sem o qual o `cargo` do workspace não compila o app). Simulador: `cargo build --release -p clips-sim`.
+**Estado atual:** etapa 0 concluída (~0,3% de quadros pulados, `docs/perf.md`); etapa 1 concluída (gravador completo, `clips-sim clip`); etapa 2 concluída (app na bandeja, 4 MB em segundo plano depois de gravar). Etapa 3 **em andamento**: workflows e updater prontos e testados localmente; CI verde e chave do updater configurada; falta a v0.1.0 → v0.1.1 de verdade (`docs/release.md`). Compilar do zero: `sh scripts/fetch-vendor.sh`, `pnpm install` e `pnpm tauri build --no-bundle` (gera também o `dist/`, sem o qual o `cargo` do workspace não compila o app). Simulador: `cargo build --release -p clips-sim`.
 
 ---
 
