@@ -1,6 +1,6 @@
 # Arquitetura
 
-Estado: `native/`, `capture-sys` e `clip-core` existem, menos a leitura de MP4 e o `trim`. `src-tauri` e `ui` ainda são **desenho**. Ao implementar, corrigir aqui o que divergir.
+Estado: existe tudo, menos a leitura de MP4, o `trim`, o updater, a biblioteca e o editor. Ao implementar, corrigir aqui o que divergir.
 
 ## Fluxo
 
@@ -46,7 +46,14 @@ Cópia dos núcleos do ocs-screen, sem N-API, transporte, tiers ou Microsoft Sto
 | `trim` | Corte sem recodificar |
 
 ### `src-tauri`
-`core/` (tray, hotkeys, windows, settings, updater, autostart, sound), `commands/` (casca fina sobre `clip-core`), `platform/` (Win32 pontual: trim de memória, lixeira, miniatura do shell).
+| Módulo | Responsabilidade |
+|---|---|
+| `core/control` | Thread `controle`: dona do gravador e única que muda configurações, atalho e autostart |
+| `core/settings` | `settings.json`: leitura tolerante, validação campo a campo, escrita atômica |
+| `core/tray`, `core/windows`, `core/hotkeys` | Bandeja, janela sob demanda, atalho global |
+| `core/sound`, `core/log` | Som de clipe salvo, log em arquivo com rotação |
+| `commands` | Casca fina para a janela |
+| `platform` | Win32 pontual: trim de memória, som, tema |
 
 ## ABI C
 
@@ -84,6 +91,7 @@ O pacote de vídeo sai numa volta seguinte, com o timestamp do próprio quadro (
 | Thread | Vive | Prioridade | Pode bloquear em |
 |---|---|---|---|
 | Principal (Tauri) | sempre | normal | nada: só envia comandos |
+| Controle | sempre, parada num canal | normal | ligar/desligar o gravador, atalho, registro |
 | Captura | gravando | MMCSS "Capture" | `AcquireNextFrame` (≤ 1 quadro) e NVENC |
 | Áudio e varredura de fontes (C++) | gravando | MMCSS "Pro Audio" / normal | WASAPI |
 | Escrita | gravando | normal | disco |
@@ -91,6 +99,7 @@ O pacote de vídeo sai numa volta seguinte, com o timestamp do próprio quadro (
 
 - Canal captura → escrita é limitado. Se encher, descartar até o próximo keyframe e registrar; **nunca** bloquear a captura por causa do disco.
 - Parar: comando `Stop` → captura sai do laço e libera o nativo **na própria thread** → escrita drena e fecha → `join`. Nunca destruir o encoder de fora.
+- A thread principal **nunca espera** a de controle, e as do gravador nunca esperam a principal: só mandam mensagem. Encerrar é pedido à de controle, que solta o gravador (terminando o salvamento em andamento) e só então chama `exit`. Esperar em qualquer dos dois sentidos seria deadlock.
 - Keyframe a cada 2 s é contado no laço de captura, sem timer.
 
 ## Estados do gravador
@@ -121,6 +130,7 @@ A gravação continua durante todo o processo. No ocs-screen o salvamento é sí
 ## Janela e segundo plano
 
 - Uma janela (`main`) com biblioteca, editor e configurações. Criada sob demanda e destruída ao fechar.
+- O atalho global só fica registrado com a gravação ligada, para não tomar a combinação de outro programa à toa.
 - `runInBackground = true`: fechar destrói a janela e o app segue na bandeja. `false`: fechar encerra o app, parando a gravação com ordem.
 - Na última janela destruída, chamar o trim de working set (mesma técnica do ocs-tools, ADR 0004 de lá).
 - `--background` (usado pelo autostart) sobe sem janela.
@@ -138,7 +148,7 @@ A gravação continua durante todo o processo. No ocs-screen o salvamento é sí
 | `recording.quality` | `high` | `high`, `max` |
 | `recording.fps` | `60` | 30, 60 |
 | `recording.systemAudio` / `mic` / `micDenoise` | `true` / `true` / `true` | |
-| `output.folder` | `Vídeos\OCS Clips` | |
+| `output.folder` | `null` | `null` = `Vídeos\OCS Clips` |
 | `app.runInBackground` | `null` | `null` = perguntar ao fechar pela 1ª vez (ADR 0005) |
 | `app.autostart` | `false` | |
 

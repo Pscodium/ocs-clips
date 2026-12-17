@@ -58,7 +58,27 @@ Comparação só vale com a mesma máquina, fonte e duração.
 
 | Data | Versão | Cenário | Working set (MB) | Private (MB) | CPU (%) | Procs |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| 2026-12-17 | etapa 2 | Segundo plano, recém-aberto com `--background` | 10,2 | 2,4 | 0 | 1 |
+| 2026-12-17 | etapa 2 | Segundo plano, janela aberta e fechada | 2,2 | 5,2 | 0 | 1 |
+| 2026-12-17 | etapa 2 | Segundo plano, depois de gravar e parar | 3,8–4,5 | 14,7–15,8 | 0 | 1 |
+| 2026-12-17 | etapa 2 | Gravando 1080p60 Alta, sem janela, tela quase parada | 12,6 | 189,6 | 0,21 | 1 |
+| 2026-12-17 | etapa 2 | Com a janela aberta, sem gravar | 330,6 | 164,5 | 0,13 | 7 |
+
+### Etapa 2, app (2026-12-17)
+
+RTX 3060, 12 núcleos lógicos. Janelas de medição de 8 s (3 s com a janela aberta).
+
+| O quê | Medido | Meta |
+|---|---|---|
+| Início em segundo plano, de `main` até a bandeja pronta | 23 e 146 ms | < 300 ms |
+| Pedido → janela criada | 250–343 ms | < 400 ms |
+| Pedido → página carregada | 267–435 ms | — |
+| Instalador | 6,3 MB | < 10 MB |
+| Executável | 9,5 MB | — |
+
+- Working set em segundo plano é depois do trim; o private é o número que não depende dele.
+- 435 ms foi a primeira abertura, com o WebView2 frio. As outras ficaram abaixo de 350 ms.
+- O som de clipe salvo não aparece no clipe seguinte (procurado pela frequência dele na gravação).
 
 ### Etapa 1, gravador completo (2026-12-17)
 

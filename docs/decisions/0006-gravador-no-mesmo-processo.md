@@ -1,6 +1,6 @@
 # 0006 — Gravador no mesmo processo do app
 
-- **Status:** Proposta (confirmar na etapa 2, com medição)
+- **Status:** Aceita
 - **Data:** 2026-12-17
 - **Etapa do roadmap:** 2
 
@@ -17,6 +17,7 @@ Começar com um processo só. Ao parar a gravação, liberar tudo, terminar as t
 
 ## Consequências
 - Positivas: mais simples; sem IPC.
-- Negativas: falha no driver derruba o app; memória privada não volta ao valor inicial.
-- Custo em idle: a medir.
+- Negativas: falha no driver derruba o app.
+- Custo em idle, medido na etapa 2 com NVENC: 3,8 a 4,5 MB de working set e 14 a 18 MB privados depois de gravar e parar. A memória privada fica em ~170 MB logo ao parar e cai sozinha em alguns segundos; os 117 MB do protótipo não se repetiram. Ligar e desligar 6 vezes não faz crescer.
+- Não medido: AMD, Intel e crash real de driver.
 - Como reverter: mover `recorder` para um subprocesso, mantendo os mesmos comandos e eventos.

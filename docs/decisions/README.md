@@ -9,7 +9,7 @@ Memória de longo prazo do projeto. Ler antes de contradizer; para mudar, criar 
 | [0003](0003-anel-de-video-em-arquivo-temporario.md) | Anel de vídeo em arquivo temporário | Aceita | 2026-12-17 |
 | [0004](0004-mp4-proprio-em-rust.md) | Leitor e escritor de MP4 próprios | Aceita | 2026-12-17 |
 | [0005](0005-segundo-plano-e-escolha-do-usuario.md) | Segundo plano é escolha do usuário | Aceita | 2026-12-17 |
-| [0006](0006-gravador-no-mesmo-processo.md) | Gravador no mesmo processo do app | Proposta | 2026-12-17 |
+| [0006](0006-gravador-no-mesmo-processo.md) | Gravador no mesmo processo do app | Aceita | 2026-12-17 |
 | [0007](0007-simulacao-em-vez-de-suite-de-testes.md) | Simulação em vez de suíte de testes | Aceita | 2026-12-17 |
 | [0008](0008-mudanca-pequena-nao-gasta-cota-de-fps.md) | Mudança pequena na tela não gasta a cota de fps | Aceita | 2026-12-17 |
 | [0009](0009-encode-sem-espera-na-thread-de-captura.md) | Encode NVENC sem espera na thread de captura | Aceita | 2026-12-17 |
