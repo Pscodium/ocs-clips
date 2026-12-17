@@ -22,3 +22,28 @@ rustc-ice-*.txt
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
+
+
+# Node / frontend
+node_modules/
+dist/
+.vite/
+
+# Tauri
+src-tauri/gen/schemas/
+
+# Nativo: baixados por script com commit fixo
+native/vendor/rnnoise/
+native/vendor/opus/
+
+# Simulação
+.claude/skills/simulacao/gamesim/*.exe
+*.h264
+*.mp4
+*.mp4.part
+
+# Segredos (a chave do updater nunca vai para o repo)
+*.key
+.env
+.env.*
+.claude/settings.local.json

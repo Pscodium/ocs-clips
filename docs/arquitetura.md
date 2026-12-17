@@ -1,0 +1,151 @@
+# Arquitetura
+
+Estado: `native/`, `capture-sys` e `clip-core` existem, menos a leitura de MP4 e o `trim`. `src-tauri` e `ui` ainda são **desenho**. Ao implementar, corrigir aqui o que divergir.
+
+## Fluxo
+
+```
+ monitor/janela                                            apps + microfone
+      │ DXGI / WGC                                               │ WASAPI
+      ▼                                                          ▼
+┌─ thread de captura ─────────────┐              ┌─ threads de áudio (C++) ─┐
+│ acquire (textura na GPU)        │              │ mixer 48 kHz → Opus 10ms │
+│ compõe cursor                   │              └────────────┬─────────────┘
+│ NVENC / MFT (H.264 Annex-B)     │◄──── comandos ────┐       │ poll na thread
+└────────────┬────────────────────┘                   │       │ de captura
+             │ pacotes + pts QPC  ◄───────────────────┼───────┘
+             ▼ canal limitado                         │
+┌─ thread de escrita ─────────────┐                   │
+│ Annex-B → AVCC, SPS/PPS         │          ┌────────┴─────────┐
+│ anel de vídeo em arquivo temp   │          │ thread principal │ bandeja, atalho,
+│ fila de áudio + índice em RAM   │◄─ save ──┤ (loop do Tauri)  │ janela, settings
+└────────────┬────────────────────┘          └────────┬─────────┘
+             │ snapshot do índice                     │ só com janela aberta
+             ▼                                        ▼
+   thread de salvamento → MP4                   WebView2 (Svelte)
+```
+
+## Módulos
+
+### `native/` (C++)
+Cópia dos núcleos do ocs-screen, sem N-API, transporte, tiers ou Microsoft Store. `ffi.cpp` substitui o `addon.cpp` e é o único arquivo com `extern "C"`.
+
+### `crates/capture-sys`
+`build.rs` compila `native/` com a crate `cc`. Expõe `NativeRecorder`, criado **dentro** da thread de captura e marcado `!Send`/`!Sync`: o compilador impede o uso em outra thread.
+
+### `crates/clip-core`
+| Módulo | Responsabilidade |
+|---|---|
+| `profile` | Qualidade → bits por pixel → bitrate. **Única** fonte desses números |
+| `h264` | Divide Annex-B, extrai SPS/PPS, monta `avcC` |
+| `ring` | Anel de bytes em arquivo temporário, com detecção de sobrescrita |
+| `timeline` | Índice de amostras de vídeo e áudio, corte por duração, snapshot |
+| `mp4` | Escrever H.264 + Opus com edit list; ler na etapa 5 |
+| `save` | Snapshot → `.part` → `.mp4`, nome do clipe |
+| `recorder` | Máquina de estados, threads, recuperação |
+| `trim` | Corte sem recodificar |
+
+### `src-tauri`
+`core/` (tray, hotkeys, windows, settings, updater, autostart, sound), `commands/` (casca fina sobre `clip-core`), `platform/` (Win32 pontual: trim de memória, lixeira, miniatura do shell).
+
+## ABI C
+
+Pequena, estável e sem tipos de C++. Definição completa e comentada em `native/src/ocs_capture.h`, espelhada em `crates/capture-sys/src/sys.rs`.
+
+```c
+OcsRecorder* ocs_recorder_new(void);
+int32_t ocs_recorder_open_source(r, const OcsSourceConfig*, int32_t* width, int32_t* height);
+int32_t ocs_recorder_start_encoder(r, const OcsEncoderConfig*, int32_t* kind);
+int32_t ocs_recorder_start_audio(r, const OcsAudioConfig*);
+int32_t ocs_recorder_tick(r, uint32_t timeout_ms, void* user, OcsPacketFn video, OcsPacketFn audio, OcsTickInfo*);
+void    ocs_recorder_free(r);
+```
+
+Fonte, encoder e áudio são passos separados de propósito:
+- o bitrate depende do tamanho da fonte e a fórmula mora no Rust (`profile`);
+- reabrir a fonte depois de um UAC mantém o encoder, se o tamanho não mudou;
+- trocar microfone reinicia só o áudio.
+
+`ocs_recorder_new` também inicializa COM, MMCSS e prioridade de GPU na thread que chama, e `free` desfaz. Por isso os dois rodam na thread de captura.
+
+Regras, todas obrigatórias:
+1. Toda função exportada tem `try { … } catch (...)`. Exceção C++ nunca cruza a fronteira.
+2. Callback só é chamado dentro de `tick`, na própria thread. O ponteiro de dados vale só durante a chamada: copiar.
+3. Retorno é código de erro; detalhe vai pelo logger. Nada de `fprintf(stderr)`: app sem console perde a mensagem.
+4. Struct de configuração começa com `uint32_t size` para evoluir sem quebrar.
+5. Callback Rust não pode entrar em pânico (release usa `panic = "abort"`).
+
+O pacote de vídeo sai numa volta seguinte, com o timestamp do próprio quadro (ADR 0009).
+
+`tick` devolve: quadro novo, tempo esgotado, acesso perdido, dispositivo perdido, janela fechada, redimensionado, erro. Em `redimensionado` o quadro não é codificado: recriar o encoder antes do próximo. Quadro recusado pela cota de fps não se perde: sai no próximo ou quando a tela parar (ADR 0008).
+
+## Threads
+
+| Thread | Vive | Prioridade | Pode bloquear em |
+|---|---|---|---|
+| Principal (Tauri) | sempre | normal | nada: só envia comandos |
+| Captura | gravando | MMCSS "Capture" | `AcquireNextFrame` (≤ 1 quadro) e NVENC |
+| Áudio e varredura de fontes (C++) | gravando | MMCSS "Pro Audio" / normal | WASAPI |
+| Escrita | gravando | normal | disco |
+| Salvamento | durante um salvamento | normal | disco |
+
+- Canal captura → escrita é limitado. Se encher, descartar até o próximo keyframe e registrar; **nunca** bloquear a captura por causa do disco.
+- Parar: comando `Stop` → captura sai do laço e libera o nativo **na própria thread** → escrita drena e fecha → `join`. Nunca destruir o encoder de fora.
+- Keyframe a cada 2 s é contado no laço de captura, sem timer.
+
+## Estados do gravador
+
+```
+Off ──ligar──► Starting ──► Recording ──comando/fonte──► Starting
+                  │              │
+                  │              ├─ acesso perdido ─► Recovering ─► Recording
+                  │              └─ device perdido ─► Recovering (device novo)
+                  └─ falhou ─► Failed(motivo) ─► nova tentativa com espera crescente
+```
+
+- Configurações que recriam o encoder: qualidade, fps, resolução da fonte, monitor.
+- Que reiniciam só o áudio: microfone, redução de ruído, áudio do sistema.
+- Que não tocam no nativo: duração, atalho, pasta.
+- A UI recebe o estado por evento. Bandeja e UI mostram a mesma fonte de verdade.
+
+## Salvar um clipe
+
+1. Atalho → comando para a captura, que espera 120 ms (últimos quadros ainda no encoder, ADR 0009) e repassa à escrita. Ela tira um **snapshot** do índice, do keyframe que cobre a duração pedida até o instante do atalho. Com a tela parada, o último quadro é esticado até esse instante.
+2. A thread de salvamento lê as amostras do anel e escreve `<nome>.mp4.part`.
+3. Depois de ler cada quadro, confere se ele não foi sobrescrito. O anel tem 2× a duração + 32 MB, então a folga é da ordem da própria duração.
+4. Grava o `moov`, fecha, renomeia para `.mp4`, toca o som e emite `clip-saved`.
+5. Falhou: apaga o `.part` e avisa por notificação nativa.
+
+A gravação continua durante todo o processo. No ocs-screen o salvamento é síncrono.
+
+## Janela e segundo plano
+
+- Uma janela (`main`) com biblioteca, editor e configurações. Criada sob demanda e destruída ao fechar.
+- `runInBackground = true`: fechar destrói a janela e o app segue na bandeja. `false`: fechar encerra o app, parando a gravação com ordem.
+- Na última janela destruída, chamar o trim de working set (mesma técnica do ocs-tools, ADR 0004 de lá).
+- `--background` (usado pelo autostart) sobe sem janela.
+- Segunda execução abre a janela da instância existente.
+
+## Configurações
+
+`settings.json` em `app_config_dir`, com `schema` numérico e migração explícita. Escrita atômica (arquivo temporário + rename). Valor inválido volta ao padrão daquele campo, sem descartar o resto.
+
+| Campo | Padrão | Notas |
+|---|---|---|
+| `recording.enabled` | `false` | Grava o buffer enquanto o app roda |
+| `recording.shortcut` | `Alt+Shift+C` | Igual ao ocs-screen; se os dois brigarem, mostrar o conflito |
+| `recording.durationSec` | `30` | 15, 30, 60 |
+| `recording.quality` | `high` | `high`, `max` |
+| `recording.fps` | `60` | 30, 60 |
+| `recording.systemAudio` / `mic` / `micDenoise` | `true` / `true` / `true` | |
+| `output.folder` | `Vídeos\OCS Clips` | |
+| `app.runInBackground` | `null` | `null` = perguntar ao fechar pela 1ª vez (ADR 0005) |
+| `app.autostart` | `false` | |
+
+## Segurança
+
+- Comandos que recebem clipe recebem o **nome**, nunca caminho. O Rust resolve dentro da pasta, recusa separador, `..` e extensão diferente de `.mp4`.
+- Vídeo chega ao `<video>` por protocolo próprio com suporte a `Range`, limitado à pasta de clipes.
+- Cada janela só tem as permissões Tauri que usa. CSP sem origem remota.
+- O app não faz rede, exceto a checagem de atualização.
+- A gravação captura tudo que aparece na tela: a bandeja sempre mostra se está gravando.
