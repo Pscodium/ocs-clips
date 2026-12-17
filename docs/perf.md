@@ -93,7 +93,8 @@ Máquina em uso durante as medições. Código nativo igual ao da etapa 1.
 | Janela 720p, livre, 6 a 7 s | 0, 0, 3 | 2 de 3 |
 | Monitor, saturada, 6 s (215) | 0 | 1 de 1 |
 
-- **Pior que na etapa 1 (~0,3%), causa não isolada.** No monitor com o jogo em janela, as rodadas ruins em geral captaram mais quadros por segundo (74 a 79, contra 66): outra janela disputando a cota de 60. Sem borda, isso não explica. Repetir com a máquina parada.
+- **Com a máquina parada, 12 rodadas de 8 s: 1 pulado em ~5.770 quadros (0,02%)**, todas dentro do portão. Sem borda 0, 1, 0, 0, 0; jogo em janela 0, 0, 0, 0; captura de janela 0, 0, 0.
+- As rodadas ruins da tabela vieram com o PC em uso. O que exatamente disputa não foi isolado. Para comparar versões, medir com a máquina parada.
 - Uma rodada saiu sem resultado, com a mensagem de erro descartada. 22 repetições curtas não reproduziram, e o Windows não registrou crash.
 - `chaos` passou a esperar 10 s antes de medir, porque o driver demora a devolver a memória: 9,8 → 11,4 MB privados em 80 ciclos.
 
