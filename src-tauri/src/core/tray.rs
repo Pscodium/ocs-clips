@@ -10,12 +10,13 @@ use tauri::{
 
 use super::{
     control::{Control, Phase},
-    windows,
+    updater, windows,
 };
 
 const OPEN: &str = "open";
 const RECORD: &str = "record";
 const SAVE: &str = "save";
+const UPDATE: &str = "update";
 const QUIT: &str = "quit";
 
 const ICON_IDLE: Image<'_> = include_image!("icons/tray-idle.png");
@@ -31,9 +32,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, OPEN, "Abrir", true, None::<&str>)?;
     let record = CheckMenuItem::with_id(app, RECORD, "Gravar", true, false, None::<&str>)?;
     let save = MenuItem::with_id(app, SAVE, "Salvar clipe", false, None::<&str>)?;
+    let update = MenuItem::with_id(app, UPDATE, "Procurar atualizações", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "Sair", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &record, &save, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &record, &save, &separator, &update, &quit])?;
 
     let icon = TrayIconBuilder::with_id("main")
         .icon(ICON_IDLE)
@@ -43,6 +45,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             OPEN => windows::open(app),
             RECORD => app.state::<Control>().toggle_recording(),
             SAVE => app.state::<Control>().save(),
+            UPDATE => updater::check_now(app),
             QUIT => app.state::<Control>().quit(),
             _ => {}
         })

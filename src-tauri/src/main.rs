@@ -11,7 +11,7 @@ use tauri::{Manager, RunEvent};
 
 use crate::core::{
     control::{self, Control},
-    log, settings, tray, windows,
+    log, settings, tray, updater, windows,
 };
 
 /// Usado pelo início com o Windows: sobe só a bandeja.
@@ -28,6 +28,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![BACKGROUND_ARG]),
@@ -46,6 +47,7 @@ fn main() {
             let receiver = Control::manage(app, path);
             tray::create(app)?;
             control::spawn(app, receiver)?;
+            updater::check_on_startup(app);
             if in_background(&std::env::args().collect::<Vec<_>>()) {
                 platform::trim_working_set();
             } else {

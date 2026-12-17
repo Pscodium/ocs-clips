@@ -35,6 +35,9 @@ pub enum Command {
     Change(Value, Option<Sender<Result<(), String>>>),
     Save,
     Failed(String),
+    /// Solta o gravador, avisa quando terminou e deixa as configurações como estão.
+    Suspend(Sender<()>),
+    Resume,
     Quit,
 }
 
@@ -100,6 +103,21 @@ impl Control {
 
     pub fn save(&self) {
         self.send(Command::Save);
+    }
+
+    pub fn is_recording(&self) -> bool {
+        !matches!(self.status().phase, Phase::Off | Phase::Failed)
+    }
+
+    /// Para a gravação até `resume` e espera os salvamentos. Não chamar da thread principal.
+    pub fn suspend(&self) {
+        let (done, wait) = channel();
+        self.send(Command::Suspend(done));
+        let _ = wait.recv();
+    }
+
+    pub fn resume(&self) {
+        self.send(Command::Resume);
     }
 
     /// Para a gravação com ordem e encerra o processo.
@@ -171,6 +189,16 @@ impl Worker {
                 }
                 Command::Save => self.save(),
                 Command::Failed(reason) => self.fail(reason),
+                Command::Suspend(done) => {
+                    self.stop(|_| {});
+                    let _ = done.send(());
+                }
+                Command::Resume => {
+                    let recording = self.control().settings().recording;
+                    if recording.enabled {
+                        self.start(&recording);
+                    }
+                }
                 Command::Quit => break,
             }
         }
