@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/capture-sys", "crates/clip-core", "crates/clips-sim"]
+members = ["crates/capture-sys", "crates/clip-core", "crates/clips-sim", "src-tauri"]
 
 [workspace.package]
 version = "0.0.0"
