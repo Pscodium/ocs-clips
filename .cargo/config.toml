@@ -1,0 +1,12 @@
+# Fica aqui, e não num build.rs, porque `rustc-link-arg` de uma biblioteca não chega ao binário final.
+# - crt-static: sem MSVCP140/VCRUNTIME140 nas dependências.
+# - DELAYLOAD: o app precisa abrir em PC sem driver NVIDIA e no Windows N sem Media Feature Pack. O
+#   C++ confere se a DLL existe antes de usar.
+# - IGNORE:4199: build scripts também recebem as flags e não usam essas DLLs.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+  "-C", "target-feature=+crt-static",
+  "-C", "link-arg=/DELAYLOAD:nvEncodeAPI64.dll",
+  "-C", "link-arg=/DELAYLOAD:MFPlat.DLL",
+  "-C", "link-arg=/IGNORE:4199",
+]
