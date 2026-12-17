@@ -19,7 +19,6 @@ use crate::{args::Args, encode::OutputFolder, frames, gamesim::Gamesim, report::
 
 /// Pedir → arquivo pronto (docs/perf.md).
 const MAX_SAVE: Duration = Duration::from_millis(500);
-const MAX_SKIPPED: f64 = 0.005;
 const EVENT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub fn run(mut args: Args) -> Result<bool, String> {
@@ -105,7 +104,7 @@ pub fn run(mut args: Args) -> Result<bool, String> {
         .text("problems", problems.join("; "));
     if let Some(window) = window {
         let frames = frames::count(&clip.path, window.client_x, window.client_y)?;
-        passed &= frames.skipped as f64 <= frames.in_span as f64 * MAX_SKIPPED;
+        passed &= frames.skipped_within_goal();
         report = frames.report(report);
     }
     report.print(passed);

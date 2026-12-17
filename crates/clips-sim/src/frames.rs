@@ -26,6 +26,11 @@ pub struct Frames {
 }
 
 impl Frames {
+    /// Portão do roadmap: até 0,5% dos quadros do jogo.
+    pub fn skipped_within_goal(&self) -> bool {
+        self.skipped as f64 <= self.in_span as f64 * 0.005
+    }
+
     pub fn report(&self, report: Report) -> Report {
         report
             .value("encoded_frames", self.encoded)

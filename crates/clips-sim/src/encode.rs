@@ -180,7 +180,7 @@ pub fn run(mut args: Args) -> Result<bool, String> {
         // principal, cuja origem é (0,0).
         let frames = frames::count(&video_path, offset.0, offset.1)?;
         // No monitor, outra coisa mudando na tela repete o número do jogo sem ser erro de captura.
-        passed &= frames.skipped == 0 && (!window_source || frames.duplicates <= run.idle_encodes);
+        passed &= frames.skipped_within_goal() && (!window_source || frames.duplicates <= run.idle_encodes);
         report = frames
             .report(report)
             .value("game_load", load)

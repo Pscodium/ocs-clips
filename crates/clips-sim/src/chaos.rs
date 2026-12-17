@@ -21,7 +21,10 @@ use crate::{args::Args, encode::OutputFolder, gamesim::Gamesim, report::Report};
 
 /// Os primeiros ciclos carregam driver e DLLs; a partir daqui a memória tem que estabilizar.
 const WARMUP_CYCLES: usize = 4;
-const MAX_GROWTH_MB: f64 = 1.5;
+const MAX_GROWTH_MB: f64 = 0.5;
+/// O driver de vídeo só devolve a memória alguns segundos depois de soltar o device. Medir antes disso dá
+/// ±3 MB por ciclo de puro ruído.
+const SETTLE: Duration = Duration::from_secs(10);
 
 pub fn run(mut args: Args) -> Result<bool, String> {
     let cycles: usize = args.number("--cycles", 12)?;
@@ -31,7 +34,7 @@ pub fn run(mut args: Args) -> Result<bool, String> {
         return Err(format!("--cycles precisa ser maior que {WARMUP_CYCLES}"));
     }
 
-    let game = gamesim.map(|exe| Gamesim::start(&exe, 0, cycles as u32 * 2 + 20, false)).transpose()?;
+    let game = gamesim.map(|exe| Gamesim::start(&exe, 0, cycles as u32 * 2 + 30, false)).transpose()?;
     let folder = OutputFolder::new(None)?;
     let mut warm = ProcessStats::default();
     let saved = Arc::new(AtomicUsize::new(0));
@@ -43,11 +46,13 @@ pub fn run(mut args: Args) -> Result<bool, String> {
         let quality = if cycle % 3 == 0 { Quality::Max } else { Quality::High };
         one_cycle(source, quality, folder.path.clone(), saved.clone()).map_err(|e| format!("ciclo {cycle}: {e}"))?;
         if cycle + 1 == WARMUP_CYCLES {
+            thread::sleep(SETTLE);
             warm = ProcessStats::now();
         }
     }
     drop(game);
 
+    thread::sleep(SETTLE);
     let last = ProcessStats::now();
     let growth_mb = (last.private as f64 - warm.private as f64) / (cycles - WARMUP_CYCLES) as f64 / (1024.0 * 1024.0);
     let not_saved = cycles - saved.load(Ordering::SeqCst);

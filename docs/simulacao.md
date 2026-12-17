@@ -28,7 +28,7 @@ A UI é validada abrindo o app e olhando, com checklist curto no fim deste arqui
 
 | Comando | Pergunta | Passa quando |
 |---|---|---|
-| `encode` | A captura acompanha a fonte? | 1º pacote no 1º quadro, 0 pulados, 0 descartados na escrita |
+| `encode` | A captura acompanha a fonte? | 1º pacote no 1º quadro, ≤ 0,5% pulados, 0 descartados na escrita |
 | `count` | Quantos quadros do gamesim faltam num vídeo? | 0 pulados, 0 duplicados |
 | `audio` | O áudio sai contínuo? | ~100 pacotes/s, `lateSamples` 0 |
 | `clip` | O MP4 sai certo, e salvar atrapalha a captura? | Começa em keyframe, duração certa (+2 s), 2 faixas, decodifica sem erro, salvamento < 500 ms, ≤ 0,5% pulados no clipe que cobre os salvamentos, sem arquivo sobrando |

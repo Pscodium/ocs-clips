@@ -62,6 +62,7 @@ Comparação só vale com a mesma máquina, fonte e duração.
 | 2026-12-17 | etapa 2 | Segundo plano, janela aberta e fechada | 2,2 | 5,2 | 0 | 1 |
 | 2026-12-17 | etapa 2 | Segundo plano, depois de gravar e parar | 3,8–4,5 | 14,7–15,8 | 0 | 1 |
 | 2026-12-17 | etapa 3 | Segundo plano, depois de procurar atualização | 2,2 | 4 | 0 | 1 |
+| 2026-12-17 | v0.1.0 | Segundo plano, depois de procurar atualização | 2,1 | 4 | 0 | 1 |
 | 2026-12-17 | etapa 2 | Gravando 1080p60 Alta, sem janela, tela quase parada | 12,6 | 189,6 | 0,21 | 1 |
 | 2026-12-17 | etapa 2 | Com a janela aberta, sem gravar | 330,6 | 164,5 | 0,13 | 7 |
 
@@ -80,6 +81,21 @@ RTX 3060, 12 núcleos lógicos. Janelas de medição de 8 s (3 s com a janela ab
 - Working set em segundo plano é depois do trim; o private é o número que não depende dele.
 - 435 ms foi a primeira abertura, com o WebView2 frio. As outras ficaram abaixo de 350 ms.
 - O som de clipe salvo não aparece no clipe seguinte (procurado pela frequência dele na gravação).
+
+### v0.1.0, verificação da release (2026-12-17)
+
+Máquina em uso durante as medições. Código nativo igual ao da etapa 1.
+
+| Cenário | Pulados por rodada | Rodadas dentro do portão (≤ 0,5%) |
+|---|---|---|
+| Monitor, livre, 8 s (~480 quadros) | 2, 5, 0, 0, 8, 3, 0, 8 | 4 de 8; média 0,68% |
+| Monitor, sem borda, livre, 7 s (421) | 0, 1, 5, 5, 2 | 3 de 5; média 0,62% |
+| Janela 720p, livre, 6 a 7 s | 0, 0, 3 | 2 de 3 |
+| Monitor, saturada, 6 s (215) | 0 | 1 de 1 |
+
+- **Pior que na etapa 1 (~0,3%), causa não isolada.** No monitor com o jogo em janela, as rodadas ruins em geral captaram mais quadros por segundo (74 a 79, contra 66): outra janela disputando a cota de 60. Sem borda, isso não explica. Repetir com a máquina parada.
+- Uma rodada saiu sem resultado, com a mensagem de erro descartada. 22 repetições curtas não reproduziram, e o Windows não registrou crash.
+- `chaos` passou a esperar 10 s antes de medir, porque o driver demora a devolver a memória: 9,8 → 11,4 MB privados em 80 ciclos.
 
 ### Etapa 3, atualização (2026-12-17)
 
