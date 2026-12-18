@@ -9,7 +9,7 @@ App de desktop para Windows que **salva os últimos segundos da tela** num MP4 l
 
 Família `ocs-`. Origem do código: `E:\dev\ocs-screen` (captura e clipes) e `E:\dev\ocs-tools` (casca Tauri, updater, release). Os dois são **somente leitura** daqui: copiar para cá, nunca editar lá.
 
-**Estado atual:** etapa 0 concluída (~0,3% de quadros pulados, `docs/perf.md`); etapa 1 concluída (gravador completo, `clips-sim clip`); etapa 2 concluída (app na bandeja, 4 MB em segundo plano depois de gravar). Etapa 3 **em andamento**: workflows e updater prontos e testados localmente; CI verde e chave do updater configurada; falta a v0.1.0 → v0.1.1 de verdade (`docs/release.md`). Compilar do zero: `sh scripts/fetch-vendor.sh`, `pnpm install` e `pnpm tauri build --no-bundle` (gera também o `dist/`, sem o qual o `cargo` do workspace não compila o app). Simulador: `cargo build --release -p clips-sim`.
+**Estado atual:** etapa 0 concluída (~0,3% de quadros pulados, `docs/perf.md`); etapa 1 concluída (gravador completo, `clips-sim clip`); etapa 2 concluída (app na bandeja, 4 MB em segundo plano depois de gravar). Etapa 3 **em andamento**: workflows e updater prontos e testados localmente; CI verde e chave do updater configurada; v0.1.0 publicada; falta atualizar de verdade para a próxima versão (`docs/release.md`). Etapas 4 e 5 e a escolha de monitor estão implementadas, à espera do teste do usuário com o microfone ligado. Compilar do zero: `sh scripts/fetch-vendor.sh`, `pnpm install` e `pnpm tauri build --no-bundle` (gera também o `dist/`, sem o qual o `cargo` do workspace não compila o app). Simulador: `cargo build --release -p clips-sim`.
 
 ---
 
@@ -87,9 +87,9 @@ Cada etapa tem um portão: só fecha com o resultado medido.
 1. ✅ **Gravador:** `clip-core` (anel, H.264→AVCC, MP4, salvar sem travar a captura), `clips-sim clip`. *Portão:* MP4 válido no ffprobe, A/V dentro de ±60 ms, RAM estável com buffer cheio.
 2. ✅ **App em segundo plano:** Tauri, bandeja, atalho, settings, escolha de segundo plano, autostart, som de confirmação, single-instance. *Portão:* metas de idle.
 3. ⬜ **Distribuição:** CI que compila o C++, release no GitHub, updater de ponta a ponta (v0.1.0 → v0.1.1).
-4. ⬜ **Biblioteca e configurações:** lista com miniatura, renomear, lixeira, abrir pasta, qualidade/duração/fontes de áudio.
-5. ⬜ **Editor de corte** sem recodificar.
-6. ⬜ **Fontes:** escolher monitor, capturar janela/jogo, aviso de tela cheia exclusiva.
+4. 🔶 **Biblioteca e configurações:** lista com miniatura, renomear, lixeira, abrir pasta, qualidade/duração/fontes de áudio.
+5. 🔶 **Editor de corte** sem recodificar, com escolha de faixa de áudio (ADR 0010).
+6. ⬜ **Fontes:** escolher monitor (feito), capturar janela/jogo, aviso de tela cheia exclusiva.
 7. ⬜ **Ferramenta mais completa:** itens escolhidos com o usuário a partir de `docs/ideias.md`.
 
 ---

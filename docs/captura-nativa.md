@@ -72,6 +72,8 @@ Ordem: NVENC → MFT de hardware (Quick Sync/AMF, mesmo adaptador) → CPU (Medi
 - Ativar fonte bloqueia dezenas de ms: fica em thread separada da mixagem.
 - Espera do mixer no modo clipe: 80 ms, que cobre o RNNoise. `lateSamples` tem que ser 0.
 - RNNoise: blocos de 480 amostras, saída 1 bloco atrasada (já compensada); precisa de SSE4.1, com queda para microfone sem filtro.
+- Ordem no microfone: RNNoise → mistura com o original pela atenuação em dB → ganho → medidor → corte por nível. O original da mistura é o do **bloco anterior**, o mesmo da saída do RNNoise; com o atual, a voz sairia com eco de 10 ms.
+- O retorno do microfone só entra por programa que o toque de volta (NVIDIA Broadcast etc.): `svchost` e `audiodg`, por onde sai o "Escutar este dispositivo" do Windows, nunca são fonte.
 - Trocar o microfone padrão no meio da gravação não é seguido. Pendência.
 
 ## Relógio

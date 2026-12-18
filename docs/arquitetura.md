@@ -1,6 +1,6 @@
 # Arquitetura
 
-Estado: existe tudo, menos a leitura de MP4, o `trim`, a biblioteca e o editor. Ao implementar, corrigir aqui o que divergir.
+Ao implementar, corrigir aqui o que divergir.
 
 ## Fluxo
 
@@ -28,7 +28,7 @@ Estado: existe tudo, menos a leitura de MP4, o `trim`, a biblioteca e o editor. 
 ## Módulos
 
 ### `native/` (C++)
-Cópia dos núcleos do ocs-screen, sem N-API, transporte, tiers ou Microsoft Store. `ffi.cpp` substitui o `addon.cpp` e é o único arquivo com `extern "C"`.
+Cópia dos núcleos do ocs-screen, sem N-API, transporte, tiers ou Microsoft Store. `ffi.cpp` substitui o `addon.cpp`. `Displays` lista os monitores sem criar device, `Shell` dá miniatura e lixeira do Windows, `AppName` o nome dos programas.
 
 ### `crates/capture-sys`
 `build.rs` compila `native/` com a crate `cc`. Expõe `NativeRecorder`, criado **dentro** da thread de captura e marcado `!Send`/`!Sync`: o compilador impede o uso em outra thread.
@@ -40,10 +40,11 @@ Cópia dos núcleos do ocs-screen, sem N-API, transporte, tiers ou Microsoft Sto
 | `h264` | Divide Annex-B, extrai SPS/PPS, monta `avcC` |
 | `ring` | Anel de bytes em arquivo temporário, com detecção de sobrescrita |
 | `timeline` | Índice de amostras de vídeo e áudio, corte por duração, snapshot |
-| `mp4` | Escrever H.264 + Opus com edit list; ler na etapa 5 |
+| `mp4`, `reader` | Escrever e ler H.264 + Opus com edit list |
 | `save` | Snapshot → `.part` → `.mp4`, nome do clipe |
 | `recorder` | Máquina de estados, threads, recuperação |
-| `trim` | Corte sem recodificar |
+| `trim` | Corte e escolha de faixa de áudio, sem recodificar |
+| `library` | Listar, resolver nome → caminho e renomear clipes |
 
 ### `src-tauri`
 | Módulo | Responsabilidade |
@@ -53,6 +54,7 @@ Cópia dos núcleos do ocs-screen, sem N-API, transporte, tiers ou Microsoft Sto
 | `core/tray`, `core/windows`, `core/hotkeys` | Bandeja, janela sob demanda, atalho global |
 | `core/updater` | Checagem ~30 s depois de abrir e pela bandeja, em thread de vida curta |
 | `core/sound`, `core/log` | Som de clipe salvo, log em arquivo com rotação |
+| `core/media` | Protocolo `clip:`: vídeo com `Range` e miniatura para a janela |
 | `commands` | Casca fina para a janela |
 | `platform` | Win32 pontual: trim de memória, som, tema |
 
@@ -65,14 +67,20 @@ OcsRecorder* ocs_recorder_new(void);
 int32_t ocs_recorder_open_source(r, const OcsSourceConfig*, int32_t* width, int32_t* height);
 int32_t ocs_recorder_start_encoder(r, const OcsEncoderConfig*, int32_t* kind);
 int32_t ocs_recorder_start_audio(r, const OcsAudioConfig*);
-int32_t ocs_recorder_tick(r, uint32_t timeout_ms, void* user, OcsPacketFn video, OcsPacketFn audio, OcsTickInfo*);
+void    ocs_recorder_update_audio(r, const OcsAudioConfig*);
+int32_t ocs_recorder_tick(r, uint32_t timeout_ms, void* user, OcsPacketFn video, OcsAudioPacketFn audio, OcsTickInfo*);
 void    ocs_recorder_free(r);
+
+int32_t ocs_list_displays(OcsDisplay*, int32_t capacity);
+int32_t ocs_list_audio_apps(OcsAudioApp*, int32_t capacity);
+int32_t ocs_thumbnail(path, int32_t* width, int32_t* height, uint8_t* out, int32_t capacity);
+int32_t ocs_recycle(path);
 ```
 
 Fonte, encoder e áudio são passos separados de propósito:
 - o bitrate depende do tamanho da fonte e a fórmula mora no Rust (`profile`);
 - reabrir a fonte depois de um UAC mantém o encoder, se o tamanho não mudou;
-- trocar microfone reinicia só o áudio.
+- ligar ou desligar microfone, programas e redução de ruído reinicia só o áudio; exclusões e valores em dB valem na hora (`update_audio`).
 
 `ocs_recorder_new` também inicializa COM, MMCSS e prioridade de GPU na thread que chama, e `free` desfaz. Por isso os dois rodam na thread de captura.
 
@@ -115,6 +123,7 @@ Off ──ligar──► Starting ──► Recording ──comando/fonte──�
 
 - Configurações que recriam o encoder: qualidade, fps, resolução da fonte, monitor.
 - Que reiniciam só o áudio: microfone, redução de ruído, áudio do sistema.
+- Que mudam o áudio sem interrupção: programas silenciados, retorno do microfone e valores em dB.
 - Que não tocam no nativo: duração, atalho, pasta.
 - A UI recebe o estado por evento. Bandeja e UI mostram a mesma fonte de verdade.
 
@@ -148,7 +157,13 @@ A gravação continua durante todo o processo. No ocs-screen o salvamento é sí
 | `recording.durationSec` | `30` | 15, 30, 60 |
 | `recording.quality` | `high` | `high`, `max` |
 | `recording.fps` | `60` | 30, 60 |
+| `recording.monitor` | `null` | `null` = principal. Caminho do dispositivo; ausente, grava o principal |
 | `recording.systemAudio` / `mic` / `micDenoise` | `true` / `true` / `true` | |
+| `recording.mutedApps` | `[]` | Executáveis fora do clipe |
+| `recording.micReturn` | `false` | Som do NVIDIA Broadcast, Voicemeeter e parecidos, que repetiria a voz |
+| `recording.micGainDb` | `0` | −20 a 20 |
+| `recording.micDenoiseDb` | `40` | 6 a 60: quanto o ruído é atenuado |
+| `recording.micGate` / `micGateDb` | `false` / `-50` | Mudo abaixo do limite, −70 a −20 |
 | `output.folder` | `null` | `null` = `Vídeos\OCS Clips` |
 | `app.runInBackground` | `null` | `null` = perguntar ao fechar pela 1ª vez (ADR 0005) |
 | `app.autostart` | `false` | |

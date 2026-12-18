@@ -1,6 +1,6 @@
 # 0004 — Leitor e escritor de MP4 próprios
 
-- **Status:** Aceita (o escritor está pronto; o leitor vem com o corte, etapa 5)
+- **Status:** Aceita (faixas de áudio: ver ADR 0010)
 - **Data:** 2026-12-17
 - **Etapa do roadmap:** 1
 

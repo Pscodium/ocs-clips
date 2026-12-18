@@ -13,3 +13,6 @@ Memória de longo prazo do projeto. Ler antes de contradizer; para mudar, criar 
 | [0007](0007-simulacao-em-vez-de-suite-de-testes.md) | Simulação em vez de suíte de testes | Aceita | 2026-12-17 |
 | [0008](0008-mudanca-pequena-nao-gasta-cota-de-fps.md) | Mudança pequena na tela não gasta a cota de fps | Aceita | 2026-12-17 |
 | [0009](0009-encode-sem-espera-na-thread-de-captura.md) | Encode NVENC sem espera na thread de captura | Aceita | 2026-12-17 |
+| [0010](0010-tres-faixas-de-audio.md) | Três faixas de áudio no clipe | Aceita | 2026-12-17 |
+| [0011](0011-corte-substitui-o-clipe.md) | Corte substitui o clipe e guarda o original | Aceita | 2026-12-17 |
+| [0012](0012-aviso-nativo-e-barra-de-titulo-propria.md) | Aviso de clipe salvo nativo e barra de título própria | Aceita | 2026-12-17 |

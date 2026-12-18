@@ -21,7 +21,7 @@ A UI é validada abrindo o app e olhando, com checklist curto no fim deste arqui
 |---|---|
 | `gamesim` (jogo sintético em D3D11, contador binário em cada quadro) | Pronto, em `.claude/skills/simulacao/gamesim/` |
 | `av-clock.html` (flash + bipe a cada 1 s) | Pronto |
-| `clips-sim` (CLI Rust) | `encode`, `audio`, `clip`, `chaos` e `count` prontos; `trim` na etapa 5 |
+| `clips-sim` (CLI Rust) | `encode`, `audio`, `clip`, `chaos` e `count` prontos; o corte tem teste unitário em `clip-core/trim` |
 | `sync.mjs` (flash contra bipe num clipe gravado) | Pronto |
 
 ### `clips-sim`: subcomandos
