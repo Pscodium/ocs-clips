@@ -2424,6 +2424,7 @@ name = "ocs-clips"
 version = "0.1.0"
 dependencies = [
  "clip-core",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tauri",

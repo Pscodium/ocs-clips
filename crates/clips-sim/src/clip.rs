@@ -43,8 +43,9 @@ pub fn run(mut args: Args) -> Result<bool, String> {
         quality,
         fps: 60,
         // Microfone nunca: só com pedido do usuário, no comando `audio`.
-        audio: AudioConfig { system: true, mic: false, mic_denoise: false },
+        audio: AudioConfig { system: true, ..AudioConfig::default() },
         duration: Duration::from_secs(duration),
+        mic_level: Default::default(),
     };
     let recorder = Recorder::start(config, move |event| {
         let _ = events.send(event);

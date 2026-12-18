@@ -67,13 +67,13 @@ pub fn run(mut args: Args) -> Result<bool, String> {
 
     let idle = ProcessStats::now();
     let mut recorder = NativeRecorder::new().map_err(|e| e.to_string())?;
-    let (width, height) = recorder.open_source(source, cursor).map_err(|e| e.to_string())?;
+    let (width, height) = recorder.open_source(&source, cursor).map_err(|e| e.to_string())?;
     let bitrate = quality.bitrate_bps(width, height, fps);
     let encoder = recorder.start_encoder(fps, bitrate).map_err(|e| e.to_string())?;
     if audio {
         // Microfone nunca: só com pedido do usuário, no comando `audio`.
-        let config = AudioConfig { system: true, mic: false, mic_denoise: false };
-        recorder.start_audio(config).map_err(|e| e.to_string())?;
+        let config = AudioConfig { system: true, ..AudioConfig::default() };
+        recorder.start_audio(&config).map_err(|e| e.to_string())?;
     }
 
     let (sender, receiver) = sync_channel::<Vec<u8>>(WRITER_QUEUE);

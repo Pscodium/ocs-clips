@@ -11,7 +11,7 @@ use tauri::{Manager, RunEvent};
 
 use crate::core::{
     control::{self, Control},
-    log, settings, tray, updater, windows,
+    log, media, settings, tray, updater, windows,
 };
 
 /// Usado pelo início com o Windows: sobe só a bandeja.
@@ -34,11 +34,31 @@ fn main() {
             Some(vec![BACKGROUND_ARG]),
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .register_asynchronous_uri_scheme_protocol(media::SCHEME, |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(media::serve(&app, &request)));
+        })
         .invoke_handler(tauri::generate_handler![
             commands::settings_get,
             commands::settings_update,
             commands::recorder_status,
             commands::recorder_save,
+            commands::mic_level,
+            commands::monitors_list,
+            commands::audio_apps_list,
+            commands::folder_pick,
+            commands::folder_open,
+            commands::clips_list,
+            commands::clip_info,
+            commands::clip_rename,
+            commands::clip_recycle,
+            commands::clip_show,
+            commands::clip_open,
+            commands::clip_edit,
+            commands::clip_copy,
+            updater::update_pending,
+            updater::update_check,
+            updater::update_install,
         ])
         .setup(move |app| {
             let app = app.handle();

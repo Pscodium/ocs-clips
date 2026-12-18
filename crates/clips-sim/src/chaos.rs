@@ -73,8 +73,9 @@ fn one_cycle(source: Source, quality: Quality, folder: PathBuf, saved: Arc<Atomi
         cursor: true,
         quality,
         fps: 60,
-        audio: AudioConfig { system: true, mic: false, mic_denoise: false },
+        audio: AudioConfig { system: true, ..AudioConfig::default() },
         duration: Duration::from_secs(15),
+        mic_level: Default::default(),
     };
     let recorder = Recorder::start(config, move |event| {
         if matches!(event, Event::Saved(_)) {

@@ -2,11 +2,15 @@
 
 use std::{
     fs, io,
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use clip_core::{capture::AudioConfig, profile};
+use clip_core::{
+    capture::{AudioConfig, Source},
+    profile,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -18,6 +22,19 @@ pub const FILE_NAME: &str = "settings.json";
 const SCHEMA: u32 = 1;
 const DURATIONS_SEC: [u32; 3] = [15, 30, 60];
 const FPS: [u32; 2] = [30, 60];
+const DENOISE_DB: RangeInclusive<i32> = 6..=60;
+const GATE_DB: RangeInclusive<i32> = -70..=-20;
+const GAIN_DB: RangeInclusive<i32> = -20..=20;
+/// Programas que tocam de volta o som já processado. O dos outros programas é capturado na origem, então
+/// deles só sobraria o retorno do microfone, que sairia dobrado.
+const MIC_RETURN_APPS: [&str; 6] = [
+    "NVIDIA Broadcast.exe",
+    "NVIDIA RTX Voice.exe",
+    "voicemeeter.exe",
+    "voicemeeterpro.exe",
+    "voicemeeter8.exe",
+    "voicemeeter8x64.exe",
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -35,9 +52,19 @@ pub struct Recording {
     pub duration_sec: u32,
     pub quality: Quality,
     pub fps: u32,
+    /// `null` = o principal do Windows.
+    pub monitor: Option<String>,
     pub system_audio: bool,
+    /// Executáveis fora do clipe.
+    pub muted_apps: Vec<String>,
     pub mic: bool,
+    /// Som do microfone tocado de volta por programas como o NVIDIA Broadcast.
+    pub mic_return: bool,
+    pub mic_gain_db: i32,
     pub mic_denoise: bool,
+    pub mic_denoise_db: i32,
+    pub mic_gate: bool,
+    pub mic_gate_db: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +86,8 @@ pub struct App {
     /// `null` = perguntar ao fechar a janela pela primeira vez (ADR 0005).
     pub run_in_background: Option<bool>,
     pub autostart: bool,
+    /// Aviso no canto da tela ao salvar um clipe (ou falhar).
+    pub save_popup: bool,
 }
 
 impl Default for Settings {
@@ -71,12 +100,19 @@ impl Default for Settings {
                 duration_sec: 30,
                 quality: Quality::High,
                 fps: 60,
+                monitor: None,
                 system_audio: true,
+                muted_apps: Vec::new(),
                 mic: true,
+                mic_return: false,
+                mic_gain_db: 0,
                 mic_denoise: true,
+                mic_denoise_db: 40,
+                mic_gate: false,
+                mic_gate_db: -50,
             },
             output: Output { folder: None },
-            app: App { run_in_background: None, autostart: false },
+            app: App { run_in_background: None, autostart: false, save_popup: true },
         }
     }
 }
@@ -87,7 +123,20 @@ impl Recording {
     }
 
     pub fn audio(&self) -> AudioConfig {
-        AudioConfig { system: self.system_audio, mic: self.mic, mic_denoise: self.mic_denoise }
+        let returns = MIC_RETURN_APPS.iter().filter(|_| !self.mic_return).map(|exe| (*exe).to_owned());
+        AudioConfig {
+            system: self.system_audio,
+            mic: self.mic,
+            mic_denoise: self.mic_denoise,
+            denoise_db: self.mic_denoise_db as f32,
+            gate_db: self.mic_gate.then_some(self.mic_gate_db as f32),
+            gain_db: self.mic_gain_db as f32,
+            excluded: self.muted_apps.iter().cloned().chain(returns).collect(),
+        }
+    }
+
+    pub fn source(&self) -> Source {
+        self.monitor.clone().map_or(Source::PrimaryMonitor, Source::Display)
     }
 
     pub fn quality(&self) -> profile::Quality {
@@ -96,6 +145,10 @@ impl Recording {
             Quality::Max => profile::Quality::Max,
         }
     }
+}
+
+pub fn is_mic_return(exe: &str) -> bool {
+    MIC_RETURN_APPS.iter().any(|known| known.eq_ignore_ascii_case(exe))
 }
 
 impl Output {
@@ -111,6 +164,10 @@ impl Settings {
     fn valid(&self) -> bool {
         DURATIONS_SEC.contains(&self.recording.duration_sec)
             && FPS.contains(&self.recording.fps)
+            && DENOISE_DB.contains(&self.recording.mic_denoise_db)
+            && GATE_DB.contains(&self.recording.mic_gate_db)
+            && GAIN_DB.contains(&self.recording.mic_gain_db)
+            && self.recording.muted_apps.iter().all(|exe| !exe.is_empty() && !exe.contains(char::is_control))
             && hotkeys::parse(&self.recording.shortcut).is_some()
             && self.output.folder.as_ref().is_none_or(|f| f.is_absolute())
     }

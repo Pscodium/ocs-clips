@@ -2,6 +2,8 @@
 
 use std::{collections::VecDeque, time::Duration};
 
+use capture_sys::AudioTrack;
+
 use crate::ring::{RingReader, Span};
 
 #[derive(Clone, Copy, Debug)]
@@ -13,6 +15,7 @@ pub struct VideoSample {
 
 #[derive(Clone, Debug)]
 pub struct AudioSample {
+    pub track: AudioTrack,
     pub data: Box<[u8]>,
     pub pts_us: i64,
 }
@@ -72,7 +75,7 @@ impl Timeline {
         let first = self.audio_covering(start_us).min(last);
         Some(Snapshot {
             video,
-            audio: self.audio.range(first..last).cloned().collect(),
+            audio: whole_tracks(self.audio.range(first..last).cloned().collect()),
             start_us,
             // Pedido no instante do primeiro quadro ainda precisa durar alguma coisa.
             end_us: at_us.max(start_us + 1000),
@@ -85,9 +88,13 @@ impl Timeline {
         self.video.range(..end).rposition(|s| s.keyframe).unwrap_or(0)
     }
 
-    /// O pacote que já tocava em `us`: começa até 10 ms antes.
+    /// O pacote que já tocava em `us`: começa até 10 ms antes. As faixas do mesmo instante vão juntas.
     fn audio_covering(&self, us: i64) -> usize {
-        self.audio.partition_point(|s| s.pts_us <= us).saturating_sub(1)
+        let end = self.audio.partition_point(|s| s.pts_us <= us);
+        end.checked_sub(1).map_or(0, |last| {
+            let pts_us = self.audio[last].pts_us;
+            self.audio.partition_point(|s| s.pts_us < pts_us)
+        })
     }
 
     fn discard(&mut self, video: usize) {
@@ -96,6 +103,17 @@ impl Timeline {
             self.audio.drain(..self.audio_covering(first.pts_us));
         }
     }
+}
+
+/// Se o microfone foi ligado ou desligado no meio do trecho, as faixas separadas teriam buracos: fica só
+/// a mixagem, que é contínua.
+fn whole_tracks(mut audio: Vec<AudioSample>) -> Vec<AudioSample> {
+    let count = |track| audio.iter().filter(|s| s.track == track).count();
+    let mix = count(AudioTrack::Mix);
+    if count(AudioTrack::Apps) != mix || count(AudioTrack::Mic) != mix {
+        audio.retain(|s| s.track == AudioTrack::Mix);
+    }
+    audio
 }
 
 #[cfg(test)]
@@ -111,7 +129,7 @@ mod tests {
         // Quadro a cada 1 s, keyframe nos pares; o buffer guarda 4 s.
         for t in 1..=12 {
             let span = ring.write(&[t as u8; 10]).unwrap();
-            timeline.push_audio(AudioSample { data: Box::new([0]), pts_us: t * SECOND });
+            timeline.push_audio(AudioSample { track: AudioTrack::Mix, data: Box::new([0]), pts_us: t * SECOND });
             let sample = VideoSample { span, pts_us: t * SECOND, keyframe: t % 2 == 0 };
             timeline.push_video(sample, Duration::from_secs(4), ring.reader());
         }

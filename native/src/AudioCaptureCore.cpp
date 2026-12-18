@@ -234,22 +234,30 @@ std::vector<AudioAppInfo> AudioCaptureCore::ListAudioApps() {
         if (existing != apps.end()) {
             existing->active = existing->active || session.active;
         } else {
-            apps.push_back({it->second.exe, session.active});
+            apps.push_back({it->second.exe, session.pid, session.active});
         }
     }
     if (uninit) CoUninitialize();
     return apps;
 }
 
-bool AudioCaptureCore::InitializeForClip(bool includeApps, bool includeMic, bool denoiseMic) {
+bool AudioCaptureCore::InitializeForClip(const ClipAudioConfig& config) {
     Shutdown();
     systemMode_ = true;
     windowHwnd_ = nullptr;
-    includeApps_ = includeApps;
-    includeMic_ = includeMic;
-    denoiseMic_ = includeMic && denoiseMic;
+    includeApps_ = config.apps;
+    includeMic_ = config.mic;
+    denoiseMic_ = config.mic && config.denoise;
     mixLatencySamples_ = kClipMixLatencySamples;
-    return Start({});
+    UpdateClip(config);
+    return Start(config.excludedExeNames);
+}
+
+void AudioCaptureCore::UpdateClip(const ClipAudioConfig& config) {
+    denoiseDb_ = std::max(0.f, config.denoiseDb);
+    gateDb_ = config.gateDb;
+    gainDb_ = config.gainDb;
+    SetExcludedExeNames(config.excludedExeNames);
 }
 
 bool AudioCaptureCore::InitializeForSystem(const std::vector<std::wstring>& excludedExeNames) {
@@ -305,7 +313,8 @@ void AudioCaptureCore::WorkerMain() {
     DWORD taskIndex = 0;
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
 
-    bool ok = CreateEncoder();
+    // Áudio de sistema pode ser qualquer coisa (jogo, música, voz) — mais que o preset "voip".
+    bool ok = CreateEncoder(0, 64000 * kChannels);
     if (ok) {
         RefreshSources(true);
         ApplyPendingSources();
@@ -317,6 +326,9 @@ void AudioCaptureCore::WorkerMain() {
                 micActive_ = true;
             }
         }
+        // Sem as faixas separadas o clipe continua bom: só o editor perde a escolha.
+        splitTracks_ = includeApps_ && micActive_ && CreateEncoder(1, 64000 * kChannels) && CreateEncoder(2, 64000);
+        micLevelDb_ = -100.f;
         // Depois das ativações iniciais (que bloqueiam) — senão o mixer já começaria atrasado.
         epochUs_ = QpcNowUs();
         ok = systemMode_ || !sources_.empty();
@@ -342,11 +354,11 @@ void AudioCaptureCore::WorkerMain() {
     ApplyPendingSources(); // solta o que a de refresh ativou e ninguém aplicou
     for (auto& source : sources_) ReleaseSource(source);
     sources_.clear();
-    if (encoder_) {
-        opus_encoder_destroy(encoder_);
-        encoder_ = nullptr;
+    for (OpusEncoder*& encoder : encoders_) {
+        if (encoder) opus_encoder_destroy(encoder);
+        encoder = nullptr;
     }
-    mix_.clear();
+    for (auto& mix : mix_) mix.clear();
     mixBaseSample_ = 0;
     if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
     if (SUCCEEDED(coHr)) CoUninitialize();
@@ -503,6 +515,7 @@ bool AudioCaptureCore::ActivateMicSource(Source& out) {
     Source source;
     source.targetPid = 0;
     source.exeName = L"[microfone]";
+    source.mic = true;
     HRESULT hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&source.client));
     if (FAILED(hr) || !source.client) return false;
 
@@ -633,20 +646,21 @@ int64_t AudioCaptureCore::SampleAtUs(int64_t us) const {
     return delta >= 0 ? (delta * kSampleRate) / 1000000 : -((-delta * kSampleRate) / 1000000);
 }
 
-void AudioCaptureCore::MixInto(int64_t startSample, const float* data, uint32_t frames, bool silent) {
+void AudioCaptureCore::MixInto(int bus, int64_t startSample, const float* data, uint32_t frames, bool silent) {
     const int64_t endSample = startSample + frames;
     if (startSample < mixBaseSample_) mixStats_.lateSamples += std::min<int64_t>(frames, mixBaseSample_ - startSample);
     if (endSample <= mixBaseSample_) return; // trecho já fechado e enviado — chegou tarde demais
     const int64_t relEnd = endSample - mixBaseSample_;
     if (relEnd > kMaxAheadSamples) return;
     const size_t needed = static_cast<size_t>(relEnd) * kChannels;
-    if (mix_.size() < needed) mix_.resize(needed, 0.f);
+    std::vector<float>& mix = mix_[bus];
+    if (mix.size() < needed) mix.resize(needed, 0.f);
     if (silent || !data) return;
     const int64_t skip = std::max<int64_t>(0, mixBaseSample_ - startSample);
     for (int64_t i = skip; i < frames; i++) {
         const size_t dst = static_cast<size_t>(startSample + i - mixBaseSample_) * kChannels;
-        mix_[dst] += data[i * kChannels];
-        mix_[dst + 1] += data[i * kChannels + 1];
+        mix[dst] += data[i * kChannels];
+        mix[dst + 1] += data[i * kChannels + 1];
     }
 }
 
@@ -675,8 +689,8 @@ void AudioCaptureCore::DrainSource(Source& source) {
             start = source.nextSample;
         }
         const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
-        if (source.denoise) DenoiseMic(source, start, reinterpret_cast<const float*>(data), frames, silent);
-        else MixInto(start, reinterpret_cast<const float*>(data), frames, silent);
+        if (source.mic) ProcessMic(source, start, reinterpret_cast<const float*>(data), frames, silent);
+        else MixInto(kAppsBus, start, reinterpret_cast<const float*>(data), frames, silent);
         source.nextSample = start + frames;
         source.hasNext = true;
 
@@ -684,7 +698,7 @@ void AudioCaptureCore::DrainSource(Source& source) {
     }
 }
 
-void AudioCaptureCore::DenoiseMic(Source& source, int64_t startSample, const float* data, uint32_t frames, bool silent) {
+void AudioCaptureCore::ProcessMic(Source& source, int64_t startSample, const float* data, uint32_t frames, bool silent) {
     // Pulo na linha do tempo (descontinuidade / pacote fora de ordem) — descarta o bloco parcial e
     // recomeça daqui; o estado interno do RNNoise segue (só perde 10ms de contexto).
     if (source.dnIn.empty() || source.dnStart + static_cast<int64_t>(source.dnIn.size()) != startSample) {
@@ -697,19 +711,51 @@ void AudioCaptureCore::DenoiseMic(Source& source, int64_t startSample, const flo
         const float v = silent || !data ? 0.f : (data[i * kChannels] + data[i * kChannels + 1]) * 0.5f;
         source.dnIn.push_back(v * 32768.f);
     }
+    // O corte fecha 4 dB abaixo de onde abre e só depois de 250 ms, para não picotar fim de palavra.
+    constexpr float kGateHysteresisDb = 4.f;
+    constexpr int kGateHoldBlocks = 25;
+    constexpr float kGateAttack = 1.f / (kSampleRate * 0.003f);
+    constexpr float kGateRelease = 1.f / (kSampleRate * 0.120f);
+    const float dryMix = std::pow(10.f, -denoiseDb_ / 20.f);
+    const float gain = std::pow(10.f, gainDb_ / 20.f);
+    const float gateDb = gateDb_;
+
     float out[kDenoiseFrame];
     float stereo[kDenoiseFrame * kChannels];
     size_t consumed = 0;
     while (source.dnIn.size() - consumed >= static_cast<size_t>(kDenoiseFrame)) {
-        rnnoise_process_frame(source.denoise, out, source.dnIn.data() + consumed);
+        const float* dry = source.dnIn.data() + consumed;
+        if (source.denoise) {
+            rnnoise_process_frame(source.denoise, out, dry);
+            // Atenuar em vez de apagar: sobra uma parte do original, do mesmo bloco da saída.
+            if (source.dryPrevious.empty()) source.dryPrevious.resize(kDenoiseFrame, 0.f);
+            for (int i = 0; i < kDenoiseFrame; i++) out[i] += (source.dryPrevious[i] - out[i]) * dryMix;
+            std::copy_n(dry, kDenoiseFrame, source.dryPrevious.begin());
+        } else {
+            std::copy_n(dry, kDenoiseFrame, out);
+        }
+
+        float sum = 0.f;
+        for (float& v : out) {
+            v *= gain / 32768.f;
+            sum += v * v;
+        }
+        const float levelDb = 10.f * std::log10(sum / kDenoiseFrame + 1e-10f);
+        // Sobe na hora e desce ~1 dB por bloco: quem lê de vez em quando ainda vê o pico.
+        micLevelDb_ = std::max(levelDb, micLevelDb_ - 1.f);
+
+        if (gateDb <= -100.f || levelDb >= gateDb) source.gateHold = kGateHoldBlocks;
+        else if (levelDb < gateDb - kGateHysteresisDb && source.gateHold > 0) source.gateHold--;
+        const bool open = source.gateHold > 0;
         for (int i = 0; i < kDenoiseFrame; i++) {
-            const float v = out[i] / 32768.f;
+            source.gateGain = open ? std::min(1.f, source.gateGain + kGateAttack) : std::max(0.f, source.gateGain - kGateRelease);
+            const float v = std::clamp(out[i] * source.gateGain, -1.f, 1.f);
             stereo[i * kChannels] = v;
             stereo[i * kChannels + 1] = v;
         }
         // Saída do RNNoise = bloco ANTERIOR (atraso fixo de 1 bloco) — volta 480 amostras pra
         // manter o mic alinhado com o vídeo e com o resto da mixagem.
-        MixInto(source.dnStart - kDenoiseFrame, stereo, kDenoiseFrame, false);
+        MixInto(kMicBus, source.dnStart - (source.denoise ? kDenoiseFrame : 0), stereo, kDenoiseFrame, false);
         source.dnStart += kDenoiseFrame;
         consumed += kDenoiseFrame;
     }
@@ -723,15 +769,14 @@ AudioCaptureCore::MixStats AudioCaptureCore::TakeMixStats() {
     return stats;
 }
 
-bool AudioCaptureCore::CreateEncoder() {
+bool AudioCaptureCore::CreateEncoder(int track, int bitrate) {
     int error = 0;
-    encoder_ = opus_encoder_create(kSampleRate, kChannels, OPUS_APPLICATION_AUDIO, &error);
-    if (error != OPUS_OK || !encoder_) {
-        encoder_ = nullptr;
+    encoders_[track] = opus_encoder_create(kSampleRate, kChannels, OPUS_APPLICATION_AUDIO, &error);
+    if (error != OPUS_OK || !encoders_[track]) {
+        encoders_[track] = nullptr;
         return false;
     }
-    // Áudio de sistema pode ser qualquer coisa (jogo, música, voz) — mais que o preset "voip".
-    opus_encoder_ctl(encoder_, OPUS_SET_BITRATE(64000 * kChannels));
+    opus_encoder_ctl(encoders_[track], OPUS_SET_BITRATE(bitrate));
     return true;
 }
 
@@ -742,30 +787,41 @@ void AudioCaptureCore::EncodeReadyFrames() {
     if (readyUntil - mixBaseSample_ > kSampleRate) {
         const int64_t newBase = readyUntil - kSamplesPerOpusFrame * 5;
         const size_t dropValues = static_cast<size_t>(newBase - mixBaseSample_) * kChannels;
-        if (mix_.size() > dropValues) mix_.erase(mix_.begin(), mix_.begin() + dropValues);
-        else mix_.clear();
+        for (auto& mix : mix_) {
+            if (mix.size() > dropValues) mix.erase(mix.begin(), mix.begin() + dropValues);
+            else mix.clear();
+        }
         mixBaseSample_ = newBase;
     }
 
-    const size_t frameValues = static_cast<size_t>(kSamplesPerOpusFrame) * kChannels;
+    constexpr size_t frameValues = static_cast<size_t>(kSamplesPerOpusFrame) * kChannels;
+    float mixed[frameValues];
     unsigned char opusOut[4000]; // teto seguro pro maior pacote Opus possível
     std::vector<EncodedAudioPacket> ready;
     while (mixBaseSample_ + kSamplesPerOpusFrame <= readyUntil) {
-        if (mix_.size() < frameValues) mix_.resize(frameValues, 0.f);
+        for (auto& mix : mix_) {
+            if (mix.size() < frameValues) mix.resize(frameValues, 0.f);
+        }
         // Soma de várias fontes pode passar de [-1, 1] — corta em vez de deixar o Opus distorcer.
         for (size_t i = 0; i < frameValues; i++) {
-            mix_[i] = std::clamp(mix_[i], -1.f, 1.f);
-            rmsSumSquares_ += static_cast<double>(mix_[i]) * mix_[i];
+            mixed[i] = std::clamp(mix_[kAppsBus][i] + mix_[kMicBus][i], -1.f, 1.f);
+            rmsSumSquares_ += static_cast<double>(mixed[i]) * mixed[i];
         }
         rmsSampleCount_ += frameValues;
-        const int encodedBytes = opus_encode_float(encoder_, mix_.data(), static_cast<int>(kSamplesPerOpusFrame), opusOut, sizeof(opusOut));
-        if (encodedBytes > 0) {
+        if (splitTracks_) {
+            for (size_t i = 0; i < frameValues; i++) mix_[kAppsBus][i] = std::clamp(mix_[kAppsBus][i], -1.f, 1.f);
+        }
+        const float* inputs[kTracks] = {mixed, mix_[kAppsBus].data(), mix_[kMicBus].data()};
+        for (int track = 0; track < (splitTracks_ ? kTracks : 1); track++) {
+            const int encodedBytes = opus_encode_float(encoders_[track], inputs[track], static_cast<int>(kSamplesPerOpusFrame), opusOut, sizeof(opusOut));
+            if (encodedBytes <= 0) continue;
             EncodedAudioPacket packet;
             packet.data.assign(opusOut, opusOut + encodedBytes);
+            packet.track = track;
             packet.ptsUs = epochUs_ + (mixBaseSample_ * 1000000) / kSampleRate;
             ready.push_back(std::move(packet));
         }
-        mix_.erase(mix_.begin(), mix_.begin() + frameValues);
+        for (auto& mix : mix_) mix.erase(mix.begin(), mix.begin() + frameValues);
         mixBaseSample_ += kSamplesPerOpusFrame;
     }
 
@@ -785,7 +841,7 @@ void AudioCaptureCore::EncodeReadyFrames() {
         if (!callback) {
             for (auto& packet : ready) queue_.push_back(std::move(packet));
             // Ninguém lendo (sem callback e sem poll) — não deixa crescer pra sempre.
-            if (queue_.size() > 500) queue_.erase(queue_.begin(), queue_.begin() + (queue_.size() - 500));
+            if (queue_.size() > 1500) queue_.erase(queue_.begin(), queue_.begin() + (queue_.size() - 1500));
             return;
         }
     }

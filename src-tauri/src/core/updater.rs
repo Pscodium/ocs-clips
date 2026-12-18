@@ -1,16 +1,21 @@
-//! Atualização pelo GitHub Releases (`latest.json`): uma checagem ~30 s depois de abrir e outra quando o
-//! usuário pede na bandeja. Nada periódico, e tudo em diálogo nativo, sem webview.
+//! Atualização pelo GitHub Releases (`latest.json`): uma checagem ~30 s depois de abrir e outras quando o
+//! usuário pede, na bandeja ou no botão da janela. Nada periódico. Com a janela aberta, quem mostra a
+//! versão nova é ela; sem janela, um diálogo nativo, sem webview.
 
 use std::{
     error::Error,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread,
     time::Duration,
 };
 
-use tauri::{AppHandle, Manager};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 use super::{control::Control, log};
 use crate::platform;
@@ -19,6 +24,30 @@ const STARTUP_DELAY: Duration = Duration::from_secs(30);
 const MAX_NOTES_CHARS: usize = 1200;
 
 static CHECKING: AtomicBool = AtomicBool::new(false);
+/// Versão nova achada e ainda não instalada: a janela pode abrir depois e mostrar.
+static PENDING: Mutex<Option<Update>> = Mutex::new(None);
+
+/// O que a janela mostra de uma versão nova.
+#[derive(Clone, Serialize)]
+pub struct UpdateView {
+    version: String,
+    current: String,
+    notes: String,
+}
+
+impl UpdateView {
+    fn of(update: &Update) -> Self {
+        Self {
+            version: update.version.clone(),
+            current: update.current_version.clone(),
+            notes: plain_notes(update.body.as_deref().unwrap_or_default()),
+        }
+    }
+}
+
+fn pending() -> std::sync::MutexGuard<'static, Option<Update>> {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub fn check_on_startup(app: &AppHandle) {
     if !cfg!(debug_assertions) {
@@ -59,14 +88,18 @@ fn check(app: &AppHandle, mut manual: bool) {
 
 /// `manual` passa a valer quando o usuário aceita: dali em diante uma falha precisa aparecer.
 async fn run(app: &AppHandle, manual: &mut bool) -> Result<(), Box<dyn Error>> {
-    let Some(update) = app.updater()?.check().await? else {
+    let Some(update) = find(app).await? else {
         if *manual {
             let version = &app.package_info().version;
             inform(app, MessageDialogKind::Info, &format!("Você já tem a versão mais recente ({version})."));
         }
         return Ok(());
     };
-    log::info(&format!("[app] atualização disponível: {}", update.version));
+    // Janela aberta: ela mostra o aviso, com o mesmo botão de atualizar.
+    if app.get_webview_window("main").is_some() {
+        let _ = app.emit("update-available", UpdateView::of(&update));
+        return Ok(());
+    }
 
     let control = app.state::<Control>();
     let warning = if control.is_recording() {
@@ -95,6 +128,62 @@ async fn run(app: &AppHandle, manual: &mut bool) -> Result<(), Box<dyn Error>> {
     control.suspend();
     update.install(installer).inspect_err(|_| control.resume())?;
     Ok(())
+}
+
+async fn find(app: &AppHandle) -> Result<Option<Update>, tauri_plugin_updater::Error> {
+    let found = app.updater()?.check().await?;
+    if let Some(update) = &found {
+        log::info(&format!("[app] atualização disponível: {}", update.version));
+    }
+    pending().clone_from(&found);
+    Ok(found)
+}
+
+/// Versão nova já achada, para a janela que acabou de abrir.
+#[tauri::command]
+pub fn update_pending() -> Option<UpdateView> {
+    pending().as_ref().map(UpdateView::of)
+}
+
+/// Botão da janela: procura agora. `null` = já está na mais recente.
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Result<Option<UpdateView>, String> {
+    if cfg!(debug_assertions) {
+        return Ok(None);
+    }
+    let found = find(&app).await.map_err(|e| {
+        log::error(&format!("[app] atualização: {e}"));
+        "Não foi possível procurar atualizações. Confira a internet e tente de novo.".to_owned()
+    })?;
+    Ok(found.as_ref().map(UpdateView::of))
+}
+
+/// Baixa com progresso (`update-progress`, de 0 a 100), para a gravação e instala. O app fecha e o
+/// instalador abre a versão nova.
+#[tauri::command]
+pub async fn update_install(app: AppHandle) -> Result<(), String> {
+    let update = pending().clone().ok_or("Nenhuma atualização para instalar.")?;
+    let (mut received, mut shown) = (0u64, 0u64);
+    let progress = |chunk: usize, total: Option<u64>| {
+        received += chunk as u64;
+        let percent = total.filter(|t| *t > 0).map_or(0, |t| (received * 100 / t).min(100));
+        if percent != shown {
+            shown = percent;
+            let _ = app.emit("update-progress", percent);
+        }
+    };
+    let installer = update.download(progress, || {}).await.map_err(|e| {
+        log::error(&format!("[app] atualização: {e}"));
+        "O download falhou. Confira a internet e tente de novo.".to_owned()
+    })?;
+    // `install` encerra o processo na hora: a gravação para antes, com ordem, e termina de salvar.
+    let handle = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || handle.state::<Control>().suspend()).await;
+    update.install(installer).map_err(|e| {
+        app.state::<Control>().resume();
+        log::error(&format!("[app] atualização: {e}"));
+        "A atualização não pôde ser instalada.".to_owned()
+    })
 }
 
 fn inform(app: &AppHandle, kind: MessageDialogKind, text: &str) {

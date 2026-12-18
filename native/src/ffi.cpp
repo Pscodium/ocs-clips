@@ -14,8 +14,10 @@
 #include <cstdio>
 #include <memory>
 
+#include "AppName.h"
 #include "AudioCaptureCore.h"
 #include "CaptureCore.h"
+#include "Displays.h"
 #include "EncoderCore.h"
 #include "Log.h"
 #include "QpcClock.h"
@@ -58,6 +60,41 @@ int PrimaryMonitorIndex(CaptureCore& capture) {
         if (m.x == 0 && m.y == 0) return m.index;
     }
     return 0;
+}
+
+// -1 = desconectado, ou ligado em outra placa de vídeo.
+int DisplayIndex(CaptureCore& capture, const std::wstring& id) {
+    for (const DisplayInfo& d : ListDisplays()) {
+        if (d.id != id) continue;
+        for (const MonitorInfo& m : capture.ListMonitors()) {
+            if (m.x == d.x && m.y == d.y) return m.index;
+        }
+    }
+    return -1;
+}
+
+template <size_t N>
+void CopyText(wchar_t (&out)[N], const std::wstring& text) {
+    const size_t count = std::min(text.size(), N - 1);
+    std::copy_n(text.data(), count, out);
+    out[count] = L'\0';
+}
+
+ClipAudioConfig ToClipConfig(const OcsAudioConfig& config) {
+    ClipAudioConfig out;
+    out.apps = config.system_audio != 0;
+    out.mic = config.mic != 0;
+    out.denoise = config.mic_denoise != 0;
+    out.denoiseDb = config.denoise_db;
+    out.gateDb = config.gate_db;
+    out.gainDb = config.gain_db;
+    std::wstring names(config.excluded ? config.excluded : L"");
+    for (size_t start = 0; start < names.size();) {
+        const size_t end = std::min(names.find(L'\n', start), names.size());
+        if (end > start) out.excludedExeNames.push_back(names.substr(start, end - start));
+        start = end + 1;
+    }
+    return out;
 }
 
 } // namespace
@@ -149,6 +186,35 @@ int32_t ocs_list_monitors(OcsMonitor* out, int32_t capacity) try {
     return 0;
 }
 
+int32_t ocs_list_displays(OcsDisplay* out, int32_t capacity) try {
+    const auto displays = ListDisplays();
+    const int32_t count = static_cast<int32_t>(displays.size());
+    for (int32_t i = 0; out && i < capacity && i < count; i++) {
+        CopyText(out[i].id, displays[i].id);
+        CopyText(out[i].name, displays[i].name);
+        out[i].x = displays[i].x;
+        out[i].y = displays[i].y;
+        out[i].width = displays[i].width;
+        out[i].height = displays[i].height;
+    }
+    return count;
+} catch (...) {
+    return 0;
+}
+
+int32_t ocs_list_audio_apps(OcsAudioApp* out, int32_t capacity) try {
+    const auto apps = AudioCaptureCore::ListAudioApps();
+    const int32_t count = static_cast<int32_t>(apps.size());
+    for (int32_t i = 0; out && i < capacity && i < count; i++) {
+        CopyText(out[i].exe, apps[i].exeName);
+        CopyText(out[i].name, ProcessAppName(apps[i].pid));
+        out[i].active = apps[i].active;
+    }
+    return count;
+} catch (...) {
+    return 0;
+}
+
 int32_t ocs_find_window(const wchar_t* title, OcsWindow* out) {
     const HWND hwnd = FindWindowW(nullptr, title);
     if (!hwnd || !out) return 0;
@@ -209,7 +275,9 @@ int32_t ocs_recorder_open_source(OcsRecorder* r, const OcsSourceConfig* config, 
         if (!r->window->Start(hwnd)) return OCS_ERR_SOURCE;
     } else {
         r->monitor->SetCaptureCursor(config->cursor != 0);
-        const int index = config->monitor >= 0 ? config->monitor : PrimaryMonitorIndex(*r->monitor);
+        int index = config->display ? DisplayIndex(*r->monitor, config->display) : config->monitor;
+        if (config->display && index < 0) OcsLog(OcsLogLevel::Warn, "[capture] monitor escolhido ausente; usando o principal.");
+        if (index < 0) index = PrimaryMonitorIndex(*r->monitor);
         if (!r->monitor->Start(index)) return OCS_ERR_SOURCE;
     }
 
@@ -254,13 +322,20 @@ int32_t ocs_recorder_start_audio(OcsRecorder* r, const OcsAudioConfig* config) t
     if (!r || !config || config->size != sizeof(OcsAudioConfig)) return OCS_ERR_INVALID;
     r->audio.reset();
     auto audio = std::make_unique<AudioCaptureCore>();
-    if (!audio->InitializeForClip(config->system_audio != 0, config->mic != 0, config->mic_denoise != 0)) {
+    if (!audio->InitializeForClip(ToClipConfig(*config))) {
         return OCS_ERR_AUDIO;
     }
     r->audio = std::move(audio);
     return OCS_OK;
 } catch (...) {
     return OCS_ERR_EXCEPTION;
+}
+
+void ocs_recorder_update_audio(OcsRecorder* r, const OcsAudioConfig* config) {
+    try {
+        if (r && r->audio && config && config->size == sizeof(OcsAudioConfig)) r->audio->UpdateClip(ToClipConfig(*config));
+    } catch (...) {
+    }
 }
 
 void ocs_recorder_stop_audio(OcsRecorder* r) {
@@ -274,7 +349,7 @@ void ocs_recorder_force_keyframe(OcsRecorder* r) {
     if (r && r->encoder) r->encoder->ForceKeyframe();
 }
 
-int32_t ocs_recorder_tick(OcsRecorder* r, uint32_t timeout_ms, void* user, OcsPacketFn video, OcsPacketFn audio, OcsTickInfo* info) try {
+int32_t ocs_recorder_tick(OcsRecorder* r, uint32_t timeout_ms, void* user, OcsPacketFn video, OcsAudioPacketFn audio, OcsTickInfo* info) try {
     if (!r || !video || !audio || (!r->window && !r->monitor)) return OCS_TICK_ERROR;
 
     int32_t result = r->Acquire(timeout_ms);
@@ -308,10 +383,11 @@ int32_t ocs_recorder_tick(OcsRecorder* r, uint32_t timeout_ms, void* user, OcsPa
     }
     if (r->audio) {
         for (const auto& packet : r->audio->PollEncodedPackets()) {
-            audio(user, packet.data.data(), packet.data.size(), packet.ptsUs);
+            audio(user, packet.track, packet.data.data(), packet.data.size(), packet.ptsUs);
         }
     }
-    if (info) *info = {r->Width(), r->Height(), encodeUs, latencyUs, result == OCS_TICK_FRAME && r->MinorUpdate()};
+    if (info) *info = {r->Width(), r->Height(), encodeUs, latencyUs, result == OCS_TICK_FRAME && r->MinorUpdate(),
+                      r->audio ? r->audio->MicLevelDb() : -100.f};
     return result;
 } catch (...) {
     return OCS_TICK_ERROR;

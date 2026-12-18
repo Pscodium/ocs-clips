@@ -6,6 +6,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{
+        atomic::{AtomicI32, Ordering},
         mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError},
         Arc,
     },
@@ -24,8 +25,9 @@ use crate::{
     timeline::{AudioSample, Timeline, VideoSample},
 };
 
-/// Pacotes em trânsito até a escrita: ~1,5 s de disco parado. Cheia, descarta até o próximo keyframe.
-const WRITER_QUEUE: usize = 256;
+/// Pacotes em trânsito até a escrita: ~1,5 s de disco parado com as três faixas de áudio. Cheia, descarta
+/// até o próximo keyframe.
+const WRITER_QUEUE: usize = 512;
 /// O último quadro leva até ~60 ms para sair do encoder (ADR 0009), e o áudio, ~20 ms.
 const SAVE_DELAY: Duration = Duration::from_millis(120);
 /// Guardado além da duração: um keyframe que chega durante o `SAVE_DELAY` não pode descartar o começo
@@ -42,6 +44,8 @@ pub struct Config {
     pub fps: u32,
     pub audio: AudioConfig,
     pub duration: Duration,
+    /// Nível do microfone em dBFS (inteiro), atualizado a cada volta da captura. Para o medidor da janela.
+    pub mic_level: Arc<AtomicI32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,7 +243,7 @@ impl Capture<'_> {
             Some(recorder) => recorder,
             None => native.insert(NativeRecorder::new()?),
         };
-        let (width, height) = recorder.open_source(self.config.source, self.config.cursor)?;
+        let (width, height) = recorder.open_source(&self.config.source, self.config.cursor)?;
         if !recorder.has_encoder() {
             self.start_encoder(recorder, width, height)?;
         } else if let Some(state) = self.recording.clone() {
@@ -264,7 +268,7 @@ impl Capture<'_> {
 
     fn start_audio(&mut self, recorder: &mut NativeRecorder) {
         recorder.stop_audio();
-        let audio = self.config.audio;
+        let audio = &self.config.audio;
         if (audio.system || audio.mic) && recorder.start_audio(audio).is_err() {
             self.emit(Event::AudioFailed);
         }
@@ -277,8 +281,13 @@ impl Capture<'_> {
         loop {
             while let Ok(command) = self.commands.try_recv() {
                 if let Command::SetAudio(audio) = command {
+                    let restart = self.config.audio.needs_restart(&audio);
                     self.config.audio = audio;
-                    self.start_audio(recorder);
+                    if restart {
+                        self.start_audio(recorder);
+                    } else {
+                        recorder.update_audio(&self.config.audio);
+                    }
                 } else {
                     self.handle(command);
                 }
@@ -290,6 +299,7 @@ impl Capture<'_> {
 
             let was_dropping = self.dropped > 0;
             let tick = recorder.tick(tick_timeout, |packet| self.forward(packet));
+            self.config.mic_level.store(tick.mic_db as i32, Ordering::Relaxed);
             let mut keyframe = last_keyframe.elapsed() >= KEYFRAME_INTERVAL || (self.dropped > 0 && !was_dropping);
             match tick.result {
                 TickResult::Frame | TickResult::Timeout => {}
@@ -314,8 +324,8 @@ impl Capture<'_> {
     /// Nunca espera o disco. Depois de um descarte, o vídeo só volta num keyframe.
     fn forward(&mut self, packet: Packet<'_>) {
         match packet {
-            Packet::Audio { data, pts_us } => {
-                let _ = self.writer.try_send(ToWriter::Audio(AudioSample { data: data.into(), pts_us }));
+            Packet::Audio { track, data, pts_us } => {
+                let _ = self.writer.try_send(ToWriter::Audio(AudioSample { track, data: data.into(), pts_us }));
             }
             Packet::Video { data, .. } if self.dropped > 0 && !h264::is_keyframe(data) => self.dropped += 1,
             Packet::Video { data, pts_us } => {

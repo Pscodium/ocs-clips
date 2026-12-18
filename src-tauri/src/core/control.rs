@@ -5,14 +5,15 @@ use std::{
     io,
     path::PathBuf,
     sync::{
+        atomic::{AtomicI32, Ordering},
         mpsc::{channel, Receiver, Sender},
-        Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard,
     },
     thread,
 };
 
 use clip_core::{
-    capture::{EncoderKind, Source},
+    capture::{self, EncoderKind},
     recorder::{Config, Event, Recorder, State},
     save::{self, SaveError},
 };
@@ -66,18 +67,23 @@ pub struct Status {
     shortcut_error: Option<String>,
 }
 
+/// Nível do microfone sem gravação ou sem som.
+const SILENCE_DB: i32 = -100;
+
 pub struct Control {
     commands: Sender<Command>,
     path: PathBuf,
     settings: Mutex<Settings>,
     status: Mutex<Status>,
+    mic_level: Arc<AtomicI32>,
 }
 
 impl Control {
     pub fn manage(app: &AppHandle, path: PathBuf) -> Receiver<Command> {
         let (commands, receiver) = channel();
         let settings = Mutex::new(Settings::load(&path));
-        app.manage(Self { commands, path, settings, status: Mutex::default() });
+        let mic_level = Arc::new(AtomicI32::new(SILENCE_DB));
+        app.manage(Self { commands, path, settings, status: Mutex::default(), mic_level });
         receiver
     }
 
@@ -87,6 +93,11 @@ impl Control {
 
     pub fn status(&self) -> Status {
         lock(&self.status).clone()
+    }
+
+    /// Em dBFS, já com ganho e redução de ruído.
+    pub fn mic_level(&self) -> i32 {
+        self.mic_level.load(Ordering::Relaxed)
     }
 
     /// Espera o resultado: não chamar da thread principal.
@@ -146,6 +157,29 @@ fn publish(app: &AppHandle) {
         tray::refresh(&handle);
         let _ = handle.emit("recorder-state", handle.state::<Control>().status());
     });
+}
+
+/// Resultado de um salvamento: aviso no canto da tela, se a janela não estiver na frente, e evento para
+/// ela. Falha aparece mesmo com o aviso desligado.
+fn announce(app: &AppHandle, saved: Result<String, String>) {
+    let focused = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+    let popup = app.state::<Control>().settings().app.save_popup || saved.is_err();
+    match &saved {
+        Ok(name) => {
+            let title = name.strip_suffix(".mp4").unwrap_or(name);
+            if popup && !focused {
+                capture::toast("Clipe salvo", title, true);
+            }
+            let _ = app.emit("clip-saved", name);
+        }
+        Err(e) => {
+            log::error(&format!("[save] {e}"));
+            if !focused {
+                capture::toast("O clipe não foi salvo", e, false);
+            }
+            let _ = app.emit("clip-failed", e);
+        }
+    }
 }
 
 fn notify(app: &AppHandle, text: &str) {
@@ -273,7 +307,7 @@ impl Worker {
             }
             return;
         }
-        let restart = !old.enabled || new.quality != old.quality || new.fps != old.fps;
+        let restart = !old.enabled || new.quality != old.quality || new.fps != old.fps || new.monitor != old.monitor;
         match &self.recorder {
             Some(recorder) if !restart => {
                 if new.audio() != old.audio() {
@@ -293,12 +327,13 @@ impl Worker {
     fn start(&mut self, recording: &Recording) {
         self.recorder = None;
         let config = Config {
-            source: Source::PrimaryMonitor,
+            source: recording.source(),
             cursor: true,
             quality: recording.quality(),
             fps: recording.fps,
             audio: recording.audio(),
             duration: recording.duration(),
+            mic_level: self.control().mic_level.clone(),
         };
         let app = self.app.clone();
         match Recorder::start(config, move |event| on_event(&app, event)) {
@@ -310,6 +345,7 @@ impl Worker {
     fn stop(&mut self, status: impl FnOnce(&mut Status)) {
         self.recorder = None;
         log::info("[capture] desligado");
+        self.control().mic_level.store(SILENCE_DB, Ordering::Relaxed);
         self.control().set_status(&self.app, |current| {
             *current = Status { shortcut_error: current.shortcut_error.take(), ..Status::default() };
             status(current);
@@ -331,7 +367,7 @@ impl Worker {
         let folder = self.control().settings().output.resolve(&self.app);
         let result = self.recorder.as_ref().ok_or(SaveError::NotRecording).and_then(|r| r.save(folder, name));
         if let Err(e) = result {
-            notify(&self.app, &format!("O clipe não foi salvo: {e}."));
+            announce(&self.app, Err(capitalize(&format!("{e}."))));
         }
     }
 }
@@ -356,12 +392,18 @@ fn on_event(app: &AppHandle, event: Event) {
                 clip.size as f64 / f64::from(1 << 20),
                 clip.took.as_millis()
             ));
-            let _ = app.emit("clip-saved", clip.path.file_name().map(|n| n.to_string_lossy().into_owned()));
+            let name = clip.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            announce(app, Ok(name));
         }
-        Event::SaveFailed(e) => notify(app, &format!("O clipe não foi salvo: {e}.")),
+        Event::SaveFailed(e) => announce(app, Err(capitalize(&format!("{e}.")))),
         Event::Dropped { packets } => log::error(&format!("[ring] disco lento: {packets} quadros descartados")),
         Event::BufferFailed(e) => control.send(Command::Failed(format!("o buffer em disco falhou ({e})"))),
     }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 fn set_phase(status: &mut Status, state: State) {

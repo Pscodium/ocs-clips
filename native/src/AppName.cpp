@@ -1,7 +1,9 @@
 // Nome amigável do programa dono de uma janela ("Rocket League"), para o nome do clipe.
+#include "AppName.h"
 #include "ocs_capture.h"
 
 #include <windows.h>
+#include <dwmapi.h>
 
 #include <algorithm>
 #include <string>
@@ -26,18 +28,9 @@ std::wstring FileDescription(const std::wstring& path) {
     return text;
 }
 
-// Vazio na área de trabalho, na barra de tarefas e no próprio app. O título da janela fica de fora de
-// propósito: pode ter informação pessoal.
-std::wstring AppName(HWND hwnd) {
-    if (!hwnd || hwnd == GetShellWindow()) return L"";
-    wchar_t cls[64] = {};
-    GetClassNameW(hwnd, cls, 64);
-    for (const wchar_t* shell : {L"Progman", L"WorkerW", L"Shell_TrayWnd"}) {
-        if (wcscmp(cls, shell) == 0) return L"";
-    }
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (!pid || pid == GetCurrentProcessId()) return L"";
+} // namespace
+
+std::wstring ProcessAppName(DWORD pid) {
     const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!process) return L"";
     wchar_t buffer[MAX_PATH * 2];
@@ -53,11 +46,49 @@ std::wstring AppName(HWND hwnd) {
     return file.substr(0, file.find_last_of(L'.'));
 }
 
+namespace {
+
+// Vazio na área de trabalho, na barra de tarefas e no próprio app. O título da janela fica de fora de
+// propósito: pode ter informação pessoal.
+std::wstring AppName(HWND hwnd) {
+    if (!hwnd || hwnd == GetShellWindow()) return L"";
+    wchar_t cls[64] = {};
+    GetClassNameW(hwnd, cls, 64);
+    for (const wchar_t* shell : {L"Progman", L"WorkerW", L"Shell_TrayWnd"}) {
+        if (wcscmp(cls, shell) == 0) return L"";
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (!pid || pid == GetCurrentProcessId()) return L"";
+    return ProcessAppName(pid);
+}
+
+bool IsOwn(HWND hwnd) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+// Janela de primeiro plano. Se for este app (o botão "Salvar clipe" da janela), vale a janela de
+// programa logo atrás dele: é o que o usuário estava usando.
+HWND Foreground() {
+    const HWND top = GetForegroundWindow();
+    if (!top || !IsOwn(top)) return top;
+    for (HWND next = GetWindow(top, GW_HWNDNEXT); next; next = GetWindow(next, GW_HWNDNEXT)) {
+        if (!IsWindowVisible(next) || IsIconic(next) || GetWindow(next, GW_OWNER) || IsOwn(next)) continue;
+        if (GetWindowLongW(next, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) continue;
+        BOOL cloaked = FALSE;  // janelas de outras áreas de trabalho virtuais e apps suspensos
+        DwmGetWindowAttribute(next, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+        if (!cloaked) return next;
+    }
+    return nullptr;
+}
+
 } // namespace
 
 extern "C" int32_t ocs_app_name(uint64_t hwnd, wchar_t* out, int32_t capacity) try {
     if (!out || capacity <= 0) return 0;
-    const std::wstring name = AppName(hwnd ? reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd)) : GetForegroundWindow());
+    const std::wstring name = AppName(hwnd ? reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd)) : Foreground());
     const size_t count = std::min(name.size(), static_cast<size_t>(capacity));
     std::copy_n(name.data(), count, out);
     return static_cast<int32_t>(count);

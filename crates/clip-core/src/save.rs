@@ -13,7 +13,7 @@ use crate::{
     timeline::Snapshot,
 };
 
-const WRITE_BUFFER: usize = 1 << 20;
+pub(crate) const WRITE_BUFFER: usize = 1 << 20;
 const MAX_NAME_CHARS: usize = 120;
 
 #[derive(Debug)]
@@ -54,7 +54,6 @@ pub struct SavedClip {
     pub took: Duration,
 }
 
-/// Escreve em `.part` e renomeia no fim: nunca aparece um clipe pela metade na pasta.
 pub fn save(
     snapshot: &Snapshot,
     ring: &RingReader,
@@ -63,17 +62,27 @@ pub fn save(
     name: &str,
 ) -> Result<SavedClip, SaveError> {
     let started = Instant::now();
+    let (path, size) = create(folder, name, |file| write(snapshot, ring, format, file))?;
+    let duration = Duration::from_micros((snapshot.end_us - snapshot.start_us) as u64);
+    Ok(SavedClip { path, duration, size, took: started.elapsed() })
+}
+
+/// Escreve num `.part` com nome livre e só então renomeia. Falhou, não sobra nada.
+pub(crate) fn create<T, E: From<io::Error>>(
+    folder: &Path,
+    name: &str,
+    write: impl FnOnce(File) -> Result<T, E>,
+) -> Result<(PathBuf, T), E> {
     fs::create_dir_all(folder)?;
     let (path, part, file) = reserve(folder, &clean_name(name))?;
-    let result = write(snapshot, ring, format, file).and_then(|size| {
+    let result = write(file).and_then(|value| {
         fs::rename(&part, &path)?;
-        Ok(size)
+        Ok(value)
     });
     if result.is_err() {
         let _ = fs::remove_file(&part);
     }
-    let duration = Duration::from_micros((snapshot.end_us - snapshot.start_us) as u64);
-    result.map(|size| SavedClip { path, duration, size, took: started.elapsed() })
+    result.map(|value| (path, value))
 }
 
 fn write(snapshot: &Snapshot, ring: &RingReader, format: VideoFormat, file: File) -> Result<u64, SaveError> {
@@ -83,7 +92,7 @@ fn write(snapshot: &Snapshot, ring: &RingReader, format: VideoFormat, file: File
     let mut frame = Vec::new();
     for sample in &snapshot.video {
         while let Some(packet) = audio.next_if(|a| a.pts_us <= sample.pts_us) {
-            writer.audio(&packet.data, packet.pts_us)?;
+            writer.audio(packet.track, &packet.data, packet.pts_us)?;
         }
         if !ring.read(sample.span, &mut frame)? {
             return Err(SaveError::Overwritten);
@@ -91,7 +100,7 @@ fn write(snapshot: &Snapshot, ring: &RingReader, format: VideoFormat, file: File
         writer.video(&frame, sample.pts_us, sample.keyframe)?;
     }
     for packet in audio {
-        writer.audio(&packet.data, packet.pts_us)?;
+        writer.audio(packet.track, &packet.data, packet.pts_us)?;
     }
     let file = writer.finish(snapshot.end_us)?.into_inner().map_err(io::IntoInnerError::into_error)?;
     Ok(file.metadata()?.len())

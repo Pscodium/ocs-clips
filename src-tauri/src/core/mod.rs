@@ -1,6 +1,7 @@
 pub mod control;
 pub mod hotkeys;
 pub mod log;
+pub mod media;
 pub mod settings;
 pub mod sound;
 pub mod tray;

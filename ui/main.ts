@@ -1,5 +1,5 @@
 import { mount } from "svelte";
 import "./shared/theme.css";
-import Settings from "./settings/Settings.svelte";
+import App from "./App.svelte";
 
-mount(Settings, { target: document.getElementById("app")! });
+mount(App, { target: document.getElementById("app")! });

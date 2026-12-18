@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use clip_core::capture::{AudioConfig, NativeRecorder, Packet, Source, TickResult};
+use clip_core::capture::{AudioConfig, AudioTrack, NativeRecorder, Packet, Source, TickResult};
 
 use crate::{args::Args, report::Report};
 
@@ -15,9 +15,9 @@ pub fn run(mut args: Args) -> Result<bool, String> {
     args.finish()?;
 
     let mut recorder = NativeRecorder::new().map_err(|e| e.to_string())?;
-    recorder.open_source(Source::PrimaryMonitor, false).map_err(|e| e.to_string())?;
-    let config = AudioConfig { system: true, mic, mic_denoise: denoise };
-    recorder.start_audio(config).map_err(|e| e.to_string())?;
+    recorder.open_source(&Source::PrimaryMonitor, false).map_err(|e| e.to_string())?;
+    let config = AudioConfig { system: true, mic, mic_denoise: denoise, denoise_db: 40.0, ..AudioConfig::default() };
+    recorder.start_audio(&config).map_err(|e| e.to_string())?;
 
     let mut pts: Vec<i64> = Vec::new();
     let mut bytes = 0;
@@ -27,7 +27,7 @@ pub fn run(mut args: Args) -> Result<bool, String> {
     let mut last_stats = start;
     while start.elapsed() < Duration::from_secs(seconds) {
         let tick = recorder.tick(16, |packet| {
-            if let Packet::Audio { data, pts_us } = packet {
+            if let Packet::Audio { track: AudioTrack::Mix, data, pts_us } = packet {
                 pts.push(pts_us);
                 bytes += data.len();
             }

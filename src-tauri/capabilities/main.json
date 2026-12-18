@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Janela principal: lê e altera configurações e acompanha o gravador.",
+  "description": "Janela principal: configurações, gravador, biblioteca, editor de clipes, atualização e a barra de título própria.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -9,6 +9,29 @@
     "allow-settings-get",
     "allow-settings-update",
     "allow-recorder-status",
-    "allow-recorder-save"
+    "allow-recorder-save",
+    "allow-mic-level",
+    "allow-monitors-list",
+    "allow-audio-apps-list",
+    "allow-folder-pick",
+    "allow-folder-open",
+    "allow-clips-list",
+    "allow-clip-info",
+    "allow-clip-rename",
+    "allow-clip-recycle",
+    "allow-clip-show",
+    "allow-clip-open",
+    "allow-clip-edit",
+    "allow-clip-copy",
+    "allow-update-pending",
+    "allow-update-check",
+    "allow-update-install",
+    "core:app:allow-version",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging"
   ]
 }

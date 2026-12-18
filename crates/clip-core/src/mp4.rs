@@ -1,19 +1,24 @@
-//! Escritor de MP4 (ADR 0004): uma faixa H.264 sem B-frames, uma Opus, `moov` no fim e edit list.
+//! Escritor de MP4 (ADR 0004): uma faixa H.264 sem B-frames, até três Opus (ADR 0010), `moov` no fim e
+//! edit list.
 
 use std::io::{self, Seek, SeekFrom, Write};
 
+use capture_sys::AudioTrack;
+
 const MOVIE_TIMESCALE: i64 = 1000;
 const VIDEO_TIMESCALE: i64 = 90_000;
-const AUDIO_TIMESCALE: i64 = 48_000;
+pub(crate) const AUDIO_TIMESCALE: i64 = 48_000;
 /// Pacote Opus de 10 ms em 48 kHz.
 const OPUS_SAMPLES: i64 = 480;
 /// Atraso do encoder Opus, que o player descarta.
-const OPUS_PRE_SKIP: i64 = 312;
+pub(crate) const OPUS_PRE_SKIP: i64 = 312;
 /// O relógio do áudio oscila alguns ms em relação ao QPC; só acima disso é buraco de verdade.
 const AUDIO_GAP_US: i64 = 20_000;
-const SECOND_US: i64 = 1_000_000;
+pub(crate) const SECOND_US: i64 = 1_000_000;
 /// `ftyp` fixo: 8 de cabeçalho + 8 + 16 de marcas.
 const FTYP_SIZE: u64 = 32;
+/// Caixa nossa dentro de `moov/udta`; os players ignoram. Ver `trim::Edit`.
+pub(crate) const NOTE_BOX: [u8; 4] = *b"ocsE";
 
 pub struct VideoFormat {
     pub width: u32,
@@ -30,6 +35,15 @@ struct Track {
     chunks: Vec<(u32, u32)>,
 }
 
+/// Nome da faixa no arquivo: é por ele que o editor sabe o que é cada uma.
+pub(crate) fn track_name(track: AudioTrack) -> &'static str {
+    match track {
+        AudioTrack::Mix => "Mix",
+        AudioTrack::Apps => "Apps",
+        AudioTrack::Mic => "Mic",
+    }
+}
+
 /// Amostras entram em ordem de tempo, já intercaladas. Escreve direto no destino: só o índice fica em
 /// memória.
 pub struct Mp4Writer<W> {
@@ -39,11 +53,14 @@ pub struct Mp4Writer<W> {
     start_us: i64,
     video: Track,
     keyframes: Vec<u32>,
-    audio: Track,
-    last_was_video: Option<bool>,
+    audio: [Track; 3],
+    /// Faixa da última amostra; `None` = vídeo.
+    last: Option<AudioTrack>,
+    note: Option<Vec<u8>>,
 }
 
 impl<W: Write + Seek> Mp4Writer<W> {
+    /// `start_us` é onde o clipe começa a aparecer. Amostras de antes entram, e o player as pula.
     pub fn new(mut out: W, format: VideoFormat, start_us: i64) -> io::Result<Self> {
         let mut header = Vec::new();
         mp4_box(&mut header, b"ftyp", |b| {
@@ -62,37 +79,46 @@ impl<W: Write + Seek> Mp4Writer<W> {
             start_us,
             video: Track::default(),
             keyframes: Vec::new(),
-            audio: Track::default(),
-            last_was_video: None,
+            audio: Default::default(),
+            last: None,
+            note: None,
         })
+    }
+
+    /// Dado do app guardado no índice, em `moov/udta/ocsE`.
+    pub fn note(&mut self, body: Vec<u8>) {
+        self.note = Some(body);
     }
 
     pub fn video(&mut self, data: &[u8], pts_us: i64, keyframe: bool) -> io::Result<()> {
         if keyframe {
             self.keyframes.push(self.video.sizes.len() as u32 + 1);
         }
-        self.sample(data, pts_us, true)
+        self.sample(data, pts_us, None)
     }
 
-    pub fn audio(&mut self, data: &[u8], pts_us: i64) -> io::Result<()> {
-        self.sample(data, pts_us, false)
+    pub fn audio(&mut self, track: AudioTrack, data: &[u8], pts_us: i64) -> io::Result<()> {
+        self.sample(data, pts_us, Some(track))
     }
 
-    fn sample(&mut self, data: &[u8], pts_us: i64, is_video: bool) -> io::Result<()> {
+    fn sample(&mut self, data: &[u8], pts_us: i64, kind: Option<AudioTrack>) -> io::Result<()> {
         let end = self.position + data.len() as u64;
         if end > u64::from(u32::MAX) {
             return Err(io::Error::new(io::ErrorKind::FileTooLarge, "clipe acima de 4 GB"));
         }
         self.out.write_all(data)?;
-        let track = if is_video { &mut self.video } else { &mut self.audio };
+        let track = match kind {
+            None => &mut self.video,
+            Some(track) => &mut self.audio[track as usize],
+        };
         track.sizes.push(data.len() as u32);
         track.pts_us.push(pts_us);
         match track.chunks.last_mut() {
-            Some((_, count)) if self.last_was_video == Some(is_video) => *count += 1,
+            Some((_, count)) if self.last == kind => *count += 1,
             _ => track.chunks.push((self.position as u32, 1)),
         }
         self.position = end;
-        self.last_was_video = Some(is_video);
+        self.last = kind;
         Ok(())
     }
 
@@ -116,22 +142,32 @@ impl<W: Write + Seek> Mp4Writer<W> {
                 b.extend([0; 10]);
                 identity_matrix(b);
                 b.extend([0; 24]);
-                words(b, &[3]); // próximo id de faixa
+                words(b, &[2 + self.audio.len() as u32]); // próximo id de faixa
             });
             self.video_track(b, duration, scale(duration_us, VIDEO_TIMESCALE));
-            if !self.audio.sizes.is_empty() {
-                self.audio_track(b, duration);
+            let mut first = true;
+            for (kind, track) in AudioTrack::ALL.into_iter().zip(&self.audio) {
+                if !track.sizes.is_empty() {
+                    self.audio_track(b, kind, track, duration, first);
+                    first = false;
+                }
+            }
+            if let Some(note) = &self.note {
+                mp4_box(b, b"udta", |b| mp4_box(b, &NOTE_BOX, |b| b.extend(note)));
             }
         });
         moov
     }
 
     fn video_track(&self, b: &mut Vec<u8>, movie_duration: i64, media_duration: i64) {
-        let ticks: Vec<i64> = self.video.pts_us.iter().map(|t| scale(t - self.start_us, VIDEO_TIMESCALE)).collect();
-        let deltas = deltas(&ticks, media_duration);
+        let first_us = self.video.pts_us.first().map_or(self.start_us, |first| *first.min(&self.start_us));
+        let ticks: Vec<i64> = self.video.pts_us.iter().map(|t| scale(t - first_us, VIDEO_TIMESCALE)).collect();
+        // Corte no meio de um grupo de quadros: o arquivo traz desde o keyframe, o player pula até o início.
+        let skip = scale(self.start_us - first_us, VIDEO_TIMESCALE);
+        let deltas = deltas(&ticks, skip + media_duration);
         mp4_box(b, b"trak", |b| {
-            tkhd(b, 1, movie_duration, 0, self.format.width, self.format.height);
-            mp4_box(b, b"edts", |b| elst(b, &[(movie_duration, 0)]));
+            tkhd(b, 1, movie_duration, true, (0, 0), (self.format.width, self.format.height));
+            mp4_box(b, b"edts", |b| elst(b, &[(movie_duration, skip)]));
             mp4_box(b, b"mdia", |b| {
                 media_header(b, VIDEO_TIMESCALE, deltas.iter().sum(), b"vide", "Video");
                 mp4_box(b, b"minf", |b| {
@@ -153,9 +189,12 @@ impl<W: Write + Seek> Mp4Writer<W> {
         });
     }
 
-    fn audio_track(&self, b: &mut Vec<u8>, movie_duration: i64) {
-        let first_us = self.audio.pts_us[0];
-        let ticks = audio_ticks(&self.audio.pts_us);
+    /// Só a primeira faixa fica ligada: há player que toca todas as ligadas ao mesmo tempo.
+    fn audio_track(&self, b: &mut Vec<u8>, kind: AudioTrack, track: &Track, movie_duration: i64, enabled: bool) {
+        const GROUP: u16 = 1;
+        const FULL_VOLUME: u16 = 0x0100;
+        let first_us = track.pts_us[0];
+        let ticks = audio_ticks(&track.pts_us);
         let end = ticks.last().map_or(0, |last| last + OPUS_SAMPLES);
         let deltas = deltas(&ticks, end);
 
@@ -168,10 +207,10 @@ impl<W: Write + Seek> Mp4Writer<W> {
         }
 
         mp4_box(b, b"trak", |b| {
-            tkhd(b, 2, movie_duration, 0x0100, 0, 0);
+            tkhd(b, 2 + kind as u32, movie_duration, enabled, (GROUP, FULL_VOLUME), (0, 0));
             mp4_box(b, b"edts", |b| elst(b, &edits));
             mp4_box(b, b"mdia", |b| {
-                media_header(b, AUDIO_TIMESCALE, end, b"soun", "Audio");
+                media_header(b, AUDIO_TIMESCALE, end, b"soun", track_name(kind));
                 mp4_box(b, b"minf", |b| {
                     full_box(b, b"smhd", 0, |b| b.extend([0; 4]));
                     data_information(b);
@@ -180,7 +219,7 @@ impl<W: Write + Seek> Mp4Writer<W> {
                             words(b, &[1]);
                             opus(b);
                         });
-                        self.audio.tables(b, &deltas);
+                        track.tables(b, &deltas);
                     });
                 });
             });
@@ -293,9 +332,18 @@ fn identity_matrix(b: &mut Vec<u8>) {
     words(b, &[0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000]);
 }
 
-fn tkhd(b: &mut Vec<u8>, id: u32, duration: i64, volume: u16, width: u32, height: u32) {
-    full_box(b, b"tkhd", 3, |b| {
-        words(b, &[0, 0, id, 0, duration as u32, 0, 0, 0]);
+fn tkhd(
+    b: &mut Vec<u8>,
+    id: u32,
+    duration: i64,
+    enabled: bool,
+    (group, volume): (u16, u16),
+    (width, height): (u32, u32),
+) {
+    full_box(b, b"tkhd", if enabled { 3 } else { 2 }, |b| {
+        words(b, &[0, 0, id, 0, duration as u32, 0, 0]);
+        b.extend([0; 2]);
+        b.extend(group.to_be_bytes());
         b.extend(volume.to_be_bytes());
         b.extend([0; 2]);
         identity_matrix(b);
@@ -366,7 +414,7 @@ mod tests {
         let format = VideoFormat { width: 64, height: 32, avcc: vec![1] };
         let mut writer = Mp4Writer::new(io::Cursor::new(Vec::new()), format, 100).unwrap();
         writer.video(&[1, 2, 3], 100, true).unwrap();
-        writer.audio(&[4], 100).unwrap();
+        writer.audio(AudioTrack::Mix, &[4], 100).unwrap();
         writer.video(&[5, 6], 20_100, false).unwrap();
         let file = writer.finish(40_100).unwrap().into_inner();
         // ftyp, mdat com as amostras na ordem e moov até o fim exato do arquivo.

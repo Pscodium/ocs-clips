@@ -24,6 +24,7 @@
 <div class="row">
   <span id="shortcut-label">Atalho para salvar<small>Vale em qualquer programa, com a gravação ligada</small></span>
   <button
+    class="btn"
     aria-describedby="shortcut-label"
     onclick={() => (capturing = true)}
     onkeydown={keydown}

@@ -1,6 +1,7 @@
 //! Camada segura sobre o C++ de captura (`native/`). Todo `unsafe` do gravador mora aqui.
 
 mod process;
+mod shell;
 mod sys;
 
 use std::{
@@ -11,6 +12,7 @@ use std::{
 };
 
 pub use process::{enable_dpi_awareness, local_time, LocalTime, ProcessStats};
+pub use shell::{hide, list_audio_apps, list_displays, recycle, thumbnail, toast, AudioApp, Display, Image};
 pub use sys::{Monitor, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,10 +61,12 @@ fn check(code: i32) -> Result<(), Error> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     PrimaryMonitor,
     Monitor(i32),
+    /// Pelo `id` de [`list_displays`]. Desconectado, vale o principal.
+    Display(String),
     Window(u64),
 }
 
@@ -73,11 +77,56 @@ pub enum EncoderKind {
     Cpu,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioConfig {
     pub system: bool,
     pub mic: bool,
     pub mic_denoise: bool,
+    /// Quanto o ruído é atenuado.
+    pub denoise_db: f32,
+    /// Microfone abaixo deste nível fica mudo.
+    pub gate_db: Option<f32>,
+    pub gain_db: f32,
+    /// Executáveis fora da mixagem.
+    pub excluded: Vec<String>,
+}
+
+impl AudioConfig {
+    /// Se trocar por `other` exige reabrir as fontes, com um corte curto no som.
+    pub fn needs_restart(&self, other: &Self) -> bool {
+        (self.system, self.mic, self.mic_denoise) != (other.system, other.mic, other.mic_denoise)
+    }
+
+    fn with_native<T>(&self, call: impl FnOnce(&sys::AudioConfig) -> T) -> T {
+        const GATE_OFF: f32 = -200.0;
+        let excluded = wide(&self.excluded.join("\n"));
+        call(&sys::AudioConfig {
+            size: size_of::<sys::AudioConfig>() as u32,
+            system_audio: self.system.into(),
+            mic: self.mic.into(),
+            mic_denoise: self.mic_denoise.into(),
+            denoise_db: self.denoise_db,
+            gate_db: self.gate_db.unwrap_or(GATE_OFF),
+            gain_db: self.gain_db,
+            excluded: excluded.as_ptr(),
+        })
+    }
+}
+
+/// Faixa de áudio do clipe. Com uma fonte só, existe apenas a `Mix`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioTrack {
+    Mix,
+    Apps,
+    Mic,
+}
+
+impl AudioTrack {
+    pub const ALL: [Self; 3] = [Self::Mix, Self::Apps, Self::Mic];
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
 }
 
 /// `data` aponta para memória do nativo: copiar antes de guardar. `pts_us` é QPC em µs.
@@ -85,7 +134,7 @@ pub enum Packet<'a> {
     /// H.264 Annex-B de um quadro.
     Video { data: &'a [u8], pts_us: i64 },
     /// Opus de 10 ms.
-    Audio { data: &'a [u8], pts_us: i64 },
+    Audio { track: AudioTrack, data: &'a [u8], pts_us: i64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +163,8 @@ pub struct Tick {
     pub latency_us: Option<u32>,
     /// Mudança pequena na tela, que só usa cota de fps sobrando. Na captura de janela é sempre `false`.
     pub minor: bool,
+    /// Nível do microfone em dBFS, já filtrado. -100 = silêncio ou desligado.
+    pub mic_db: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -153,14 +204,16 @@ impl NativeRecorder {
     }
 
     /// Abre (ou reabre) a fonte e devolve largura e altura.
-    pub fn open_source(&mut self, source: Source, cursor: bool) -> Result<(u32, u32), Error> {
+    pub fn open_source(&mut self, source: &Source, cursor: bool) -> Result<(u32, u32), Error> {
         let (monitor, hwnd) = match source {
-            Source::PrimaryMonitor => (-1, 0),
-            Source::Monitor(index) => (index, 0),
-            Source::Window(hwnd) => (0, hwnd),
+            Source::PrimaryMonitor | Source::Display(_) => (-1, 0),
+            Source::Monitor(index) => (*index, 0),
+            Source::Window(hwnd) => (0, *hwnd),
         };
+        let id = if let Source::Display(id) = source { Some(wide(id)) } else { None };
+        let display = id.as_ref().map_or(std::ptr::null(), |id| id.as_ptr());
         let size = size_of::<sys::SourceConfig>() as u32;
-        let config = sys::SourceConfig { size, monitor, hwnd, cursor: cursor.into() };
+        let config = sys::SourceConfig { size, monitor, hwnd, cursor: cursor.into(), display };
         let (mut width, mut height) = (0, 0);
         // SAFETY: `raw` é válido enquanto `self` existir; os ponteiros vivem durante a chamada.
         check(unsafe { sys::ocs_recorder_open_source(self.raw.as_ptr(), &config, &mut width, &mut height) })?;
@@ -186,15 +239,15 @@ impl NativeRecorder {
     }
 
     /// Bloqueia até a primeira varredura das fontes de áudio.
-    pub fn start_audio(&mut self, audio: AudioConfig) -> Result<(), Error> {
-        let config = sys::AudioConfig {
-            size: size_of::<sys::AudioConfig>() as u32,
-            system_audio: audio.system.into(),
-            mic: audio.mic.into(),
-            mic_denoise: audio.mic_denoise.into(),
-        };
+    pub fn start_audio(&mut self, audio: &AudioConfig) -> Result<(), Error> {
         // SAFETY: idem `open_source`.
-        check(unsafe { sys::ocs_recorder_start_audio(self.raw.as_ptr(), &config) })
+        check(audio.with_native(|config| unsafe { sys::ocs_recorder_start_audio(self.raw.as_ptr(), config) }))
+    }
+
+    /// Exclusões e valores em dB, sem interromper o som (ver [`AudioConfig::needs_restart`]).
+    pub fn update_audio(&mut self, audio: &AudioConfig) {
+        // SAFETY: idem `open_source`.
+        audio.with_native(|config| unsafe { sys::ocs_recorder_update_audio(self.raw.as_ptr(), config) });
     }
 
     pub fn stop_audio(&mut self) {
@@ -238,6 +291,7 @@ impl NativeRecorder {
             encode_us: (info.encode_us > 0).then_some(info.encode_us),
             latency_us: (info.latency_us > 0).then_some(info.latency_us),
             minor: info.minor != 0,
+            mic_db: info.mic_db,
         }
     }
 
@@ -263,10 +317,21 @@ extern "C" fn video_trampoline<F: FnMut(Packet<'_>)>(user: *mut c_void, data: *c
     on_packet(Packet::Video { data, pts_us });
 }
 
-extern "C" fn audio_trampoline<F: FnMut(Packet<'_>)>(user: *mut c_void, data: *const u8, len: usize, pts_us: i64) {
+extern "C" fn audio_trampoline<F: FnMut(Packet<'_>)>(
+    user: *mut c_void,
+    track: i32,
+    data: *const u8,
+    len: usize,
+    pts_us: i64,
+) {
     // SAFETY: idem `video_trampoline`.
     let (on_packet, data) = unsafe { (&mut *user.cast::<F>(), slice(data, len)) };
-    on_packet(Packet::Audio { data, pts_us });
+    let track = match track {
+        1 => AudioTrack::Apps,
+        2 => AudioTrack::Mic,
+        _ => AudioTrack::Mix,
+    };
+    on_packet(Packet::Audio { track, data, pts_us });
 }
 
 /// Pacote vazio pode vir com ponteiro nulo, que `from_raw_parts` não aceita.
@@ -314,7 +379,7 @@ pub fn list_monitors() -> Vec<Monitor> {
 
 /// Janela de topo com exatamente este título.
 pub fn find_window(title: &str) -> Option<Window> {
-    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    let title = wide(title);
     let mut window = Window::default();
     // SAFETY: `title` termina em nulo e vive durante a chamada.
     let found = unsafe { sys::ocs_find_window(title.as_ptr(), &mut window) };

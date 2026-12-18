@@ -14,8 +14,8 @@ use crate::platform;
 
 const MAIN: &str = "main";
 /// `--bg` de `ui/shared/theme.css`: a janela aparece na hora, já com a cor do tema.
-const DARK: Color = Color(0x1b, 0x1c, 0x1f, 0xff);
-const LIGHT: Color = Color(0xf7, 0xf7, 0xf8, 0xff);
+const DARK: Color = Color(0x16, 0x17, 0x1a, 0xff);
+const LIGHT: Color = Color(0xf5, 0xf5, 0xf7, 0xff);
 
 const KEEP: &str = "Continuar em segundo plano";
 const CLOSE: &str = "Encerrar";
@@ -29,8 +29,12 @@ pub fn open(app: &AppHandle) {
     let started = Instant::now();
     let built = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("OCS Clips")
-        .inner_size(560.0, 680.0)
-        .min_inner_size(420.0, 400.0)
+        .inner_size(1080.0, 720.0)
+        .min_inner_size(760.0, 520.0)
+        // Barra de título desenhada pela página (`ui/shared/TitleBar.svelte`), com a cor do app. A sombra
+        // devolve a borda, o redimensionamento e, no Windows 11, os cantos arredondados.
+        .decorations(false)
+        .shadow(true)
         .center()
         .background_color(if platform::prefers_dark() { DARK } else { LIGHT })
         .on_page_load(move |_, payload| {

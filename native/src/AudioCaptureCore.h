@@ -49,14 +49,28 @@ typedef struct DenoiseState DenoiseState;
 // espectador.
 struct EncodedAudioPacket {
     std::vector<uint8_t> data;
+    // Faixa do clipe: 0 = mixagem, 1 = só os programas, 2 = só o microfone (ver `splitTracks_`).
+    int track = 0;
     // Instante QPC (µs, ver QpcClock.h) da primeira amostra do pacote.
     int64_t ptsUs = 0;
 };
 
 struct AudioAppInfo {
     std::wstring exeName;
+    DWORD pid = 0;
     // Sessão de áudio ATIVA agora (tocando) em algum dispositivo de saída.
     bool active = false;
+};
+
+// Valores em dB relativos ao máximo digital (dBFS) quando são nível, e relativos quando são ganho.
+struct ClipAudioConfig {
+    bool apps = true;
+    bool mic = false;
+    bool denoise = false;
+    float denoiseDb = 40.f; // quanto o ruído é atenuado; acima de ~40 é inaudível
+    float gateDb = -200.f;  // abaixo disso o microfone fica mudo; <= -100 = desligado
+    float gainDb = 0.f;
+    std::vector<std::wstring> excludedExeNames;
 };
 
 class AudioCaptureCore {
@@ -76,12 +90,14 @@ public:
     // janela em si).
     bool InitializeForWindow(HWND hwnd, const std::vector<std::wstring>& excludedExeNames);
 
-    // CLIPE (experimental, ver docs/planned/CLIP-RECORDER.md) — mixagem própria, independente da
-    // transmissão: `includeApps` = todo app tocando áudio SEM lista de exclusão (o Discord entra —
-    // no clipe a call faz parte do momento; só o próprio app fica de fora, senão eco), `includeMic`
-    // = microfone padrão do Windows (só a captura, não o "retorno"), `denoiseMic` = passa o mic
-    // pelo RNNoise (supressão de ruído, ver `DenoiseMic`). Sem callback: lido por poll.
-    bool InitializeForClip(bool includeApps, bool includeMic, bool denoiseMic);
+    // CLIPE: todo app tocando áudio menos a lista de exclusão (e o próprio app, senão eco), mais o
+    // microfone padrão do Windows lido direto da entrada, não do "retorno". Com os dois ligados saem
+    // três faixas, para o editor poder desligar uma delas. Sem callback: lido por poll.
+    bool InitializeForClip(const ClipAudioConfig& config);
+    // Exclusões e valores em dB valem na hora; ligar e desligar fonte ou filtro exige reiniciar.
+    void UpdateClip(const ClipAudioConfig& config);
+    // Nível do microfone já filtrado, antes do corte por volume (é com ele que o corte compara).
+    float MicLevelDb() const { return micLevelDb_; }
 
     // Troca a lista de exclusão AO VIVO — fontes que passaram a ser excluídas saem na hora, as que
     // deixaram de ser entram no próximo refresh.
@@ -136,6 +152,10 @@ private:
         DenoiseState* denoise = nullptr;
         std::vector<float> dnIn;
         int64_t dnStart = 0;
+        bool mic = false;
+        std::vector<float> dryPrevious; // bloco anterior sem filtro: a saída do RNNoise é dele
+        float gateGain = 0.f;
+        int gateHold = 0; // blocos que o corte ainda espera antes de fechar
     };
 
     bool Start(const std::vector<std::wstring>& excludedExeNames);
@@ -152,12 +172,12 @@ private:
     // Tudo abaixo (até `mixStats_`) só é tocado pela thread de áudio.
     void ReleaseSource(Source& source);
     void DrainSource(Source& source);
-    void MixInto(int64_t startSample, const float* data, uint32_t frames, bool silent);
-    // Mic com RNNoise: acumula em blocos de 10ms, denoisa e mixa (mono duplicado nos 2 canais).
-    void DenoiseMic(Source& source, int64_t startSample, const float* data, uint32_t frames, bool silent);
+    void MixInto(int bus, int64_t startSample, const float* data, uint32_t frames, bool silent);
+    // Acumula em blocos de 10ms, tira ruído, aplica ganho e corte, e mixa (mono nos 2 canais).
+    void ProcessMic(Source& source, int64_t startSample, const float* data, uint32_t frames, bool silent);
     void EncodeReadyFrames();
     int64_t SampleAtUs(int64_t us) const;
-    bool CreateEncoder();
+    bool CreateEncoder(int track, int bitrate);
     // Microfone padrão (endpoint de captura comum, não process-loopback) — mesma `Source`, o WASAPI
     // converte pra float32 estéreo 48kHz (`AUTOCONVERTPCM`). Thread de áudio.
     bool ActivateMicSource(Source& out);
@@ -176,12 +196,21 @@ private:
     std::vector<Source> sources_;
     std::chrono::steady_clock::time_point lastRefresh_{};
 
-    OpusEncoder* encoder_ = nullptr;
+    static constexpr int kTracks = 3;
+    static constexpr int kAppsBus = 0;
+    static constexpr int kMicBus = 1;
+    OpusEncoder* encoders_[kTracks] = {};
+    // Programas e microfone ligados: além da mixagem, uma faixa para cada um.
+    bool splitTracks_ = false;
+    std::atomic<float> denoiseDb_{40.f};
+    std::atomic<float> gateDb_{-200.f};
+    std::atomic<float> gainDb_{0.f};
+    std::atomic<float> micLevelDb_{-100.f};
     // Linha do tempo do mixer: amostra 0 = `epochUs_` (QPC µs). `mix_` (estéreo intercalado) cobre
     // as amostras a partir de `mixBaseSample_` — tudo antes disso já foi codificado e enviado.
     int64_t epochUs_ = 0;
     int64_t mixBaseSample_ = 0;
-    std::vector<float> mix_;
+    std::vector<float> mix_[2]; // kAppsBus, kMicBus
     double rmsSumSquares_ = 0.0;
     size_t rmsSampleCount_ = 0;
     MixStats mixStats_;
