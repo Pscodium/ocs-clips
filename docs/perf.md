@@ -65,6 +65,8 @@ Comparação só vale com a mesma máquina, fonte e duração.
 | 2026-12-17 | v0.1.0 | Segundo plano, depois de procurar atualização | 2,1 | 4 | 0 | 1 |
 | 2026-12-17 | etapa 2 | Gravando 1080p60 Alta, sem janela, tela quase parada | 12,6 | 189,6 | 0,21 | 1 |
 | 2026-12-17 | etapa 2 | Com a janela aberta, sem gravar | 330,6 | 164,5 | 0,13 | 7 |
+| 2026-12-17 | etapas 4–5 | Janela aberta na biblioteca, gravando 1080p60 | 427,6 | 375,4 | — | 7 |
+| 2026-12-17 | etapas 4–5 | Janela fechada há 30–70 s, gravando 1080p60, tela em uso | 29,4–29,8 | 191,3 | 0,4–1,4 | 1 |
 
 ### Etapa 2, app (2026-12-17)
 
@@ -97,6 +99,20 @@ Máquina em uso durante as medições. Código nativo igual ao da etapa 1.
 - As rodadas ruins da tabela vieram com o PC em uso. O que exatamente disputa não foi isolado. Para comparar versões, medir com a máquina parada.
 - Uma rodada saiu sem resultado, com a mensagem de erro descartada. 22 repetições curtas não reproduziram, e o Windows não registrou crash.
 - `chaos` passou a esperar 10 s antes de medir, porque o driver demora a devolver a memória: 9,8 → 11,4 MB privados em 80 ciclos.
+
+### Etapas 4 e 5, biblioteca e editor (2026-12-17)
+
+Máquina em uso; gravação ligada o tempo todo (configuração do usuário), por isso as linhas da tabela são "gravando".
+
+- Fechar a janela leva a 1 processo: as 6 da webview somem. O privado volta ao da gravação sem janela (191 MB, antes 189,6); o working set fica em ~30 MB porque a tela estava em movimento (a linha de 12,6 MB era com a tela quase parada).
+- Corte sem recodificar num clipe de 23,2 s e 67,3 MB, no SSD e com o arquivo em cache:
+
+| Operação | Tempo | Arquivo |
+|---|---|---|
+| Editar (metade, troca o clipe e guarda o original) | 48 ms | 34,6 MB |
+| Reeditar a partir do original (quase inteiro, só programas) | 105 ms | 64,3 MB |
+| Salvar cópia (metade) | 40 ms | 34,6 MB |
+| Desfazer (original volta ao lugar) | 10 ms | 67,3 MB |
 
 ### Etapa 3, atualização (2026-12-17)
 
