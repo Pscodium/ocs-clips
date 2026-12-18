@@ -67,6 +67,7 @@ Comparação só vale com a mesma máquina, fonte e duração.
 | 2026-12-17 | etapa 2 | Com a janela aberta, sem gravar | 330,6 | 164,5 | 0,13 | 7 |
 | 2026-12-17 | etapas 4–5 | Janela aberta na biblioteca, gravando 1080p60 | 427,6 | 375,4 | — | 7 |
 | 2026-12-17 | etapas 4–5 | Janela fechada há 30–70 s, gravando 1080p60, tela em uso | 29,4–29,8 | 191,3 | 0,4–1,4 | 1 |
+| 2026-12-18 | v0.2.0 | Iniciado com `--background`, gravando 1080p60 sem nunca abrir a janela (WS ainda não aparado) | 84,1 | 187,2 | 0,5 | 1 |
 
 ### Etapa 2, app (2026-12-17)
 

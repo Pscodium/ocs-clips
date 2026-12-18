@@ -4,6 +4,8 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), versões em
 
 ## [Não lançado]
 
+## [0.2.0] — 2026-12-18
+
 ### Adicionado
 - Biblioteca de clipes dentro do app, com miniatura, busca, renomear e lixeira.
 - Editor: cortar o clipe e desligar o som dos programas ou o microfone, sem perder qualidade. Salvar troca o clipe pelo corte e guarda o original: ao reabrir, a linha do tempo mostra o original com o trecho cortado apagado, e dá para ajustar ou desfazer. "Salvar cópia" cria um clipe à parte. Clipes da 0.1.0 têm uma faixa de som só, que pode ser desligada inteira.
@@ -14,7 +16,7 @@ Formato [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), versões em
 - Microfone com volume, intensidade da redução de ruído em dB, corte de som baixo e medidor de nível.
 - Troca da pasta dos clipes pela janela.
 
-### Mudado
+### Alterado
 - Janela nova, com clipes e configurações separados por seção, e barra de título na cor do app.
 - Clipe salvo pelo botão da janela leva o nome do programa que estava atrás dela, em vez de "Clipe".
 - A biblioteca ordena pela data em que o clipe foi salvo.

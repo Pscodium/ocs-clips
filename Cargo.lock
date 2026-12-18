@@ -2421,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "ocs-clips"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clip-core",
  "percent-encoding",

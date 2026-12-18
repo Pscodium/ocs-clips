@@ -35,6 +35,6 @@ Sem nada disso, não criar a seção.
 | Versão | Estado | Observação |
 |---|---|---|
 | 0.1.0 | Estável | Primeira versão |
-| próxima | Em desenvolvimento | Campos novos em `recording`, todos com padrão: sem migração. Clipe passa a ter até 3 faixas de áudio; os de uma faixa seguem abrindo. Retorno do microfone sai do clipe por padrão. `app.savePopup` novo (padrão `true`). Cortes vão para `.originais/` na pasta dos clipes (ADR 0011) |
+| 0.2.0 | Estável | Campos novos em `recording`, todos com padrão: sem migração. Clipe passa a ter até 3 faixas de áudio; os de uma faixa seguem abrindo. Retorno do microfone sai do clipe por padrão. `app.savePopup` novo (padrão `true`). Cortes vão para `.originais/` na pasta dos clipes (ADR 0011) |
 
 Estados: **Estável**, **Depreciada** (funciona, com corte previsto), **Sem atualização automática** (precisa reinstalar). Atualizar a cada release, no mesmo commit. Corte de suporte: skill `semver`.

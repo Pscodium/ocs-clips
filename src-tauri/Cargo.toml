@@ -1,6 +1,6 @@
 [package]
 name = "ocs-clips"
-version = "0.1.0"
+version = "0.2.0"
 description = "Salva os últimos segundos da tela em MP4"
 edition.workspace = true
 license.workspace = true
