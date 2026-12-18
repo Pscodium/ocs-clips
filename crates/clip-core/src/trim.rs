@@ -9,8 +9,8 @@
 
 use std::{
     fs::{self, File},
-    os::windows::fs::FileTimesExt,
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom},
+    os::windows::fs::FileTimesExt,
     path::{Path, PathBuf},
     time::Duration,
 };

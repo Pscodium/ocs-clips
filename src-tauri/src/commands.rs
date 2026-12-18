@@ -286,10 +286,8 @@ pub fn clip_copy(
     let (start, end, audio) = cut.parts()?;
     let folder = folder(&app, &control);
     let path = clip(&app, &control, &name)?;
-    let source = reader::read(&path)
-        .ok()
-        .and_then(|clip| trim::edit_of(&folder, &clip))
-        .map_or(path, |(_, original)| original);
+    let source =
+        reader::read(&path).ok().and_then(|clip| trim::edit_of(&folder, &clip)).map_or(path, |(_, original)| original);
     let copy = trim::trim(&source, &folder, &new_name, start, end, audio)
         .map_err(|e| format!("A cópia não foi salva: {e}."))?;
     Ok(copy.file_name().unwrap_or_default().to_string_lossy().into_owned())
